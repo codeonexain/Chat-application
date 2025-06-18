@@ -21,25 +21,13 @@ class DefaultFirebaseOptions {
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for android - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return android;
       case TargetPlatform.iOS:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for ios - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return ios;
       case TargetPlatform.macOS:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for macos - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return macos;
       case TargetPlatform.windows:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for windows - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return windows;
       case TargetPlatform.linux:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for linux - '
@@ -60,6 +48,42 @@ class DefaultFirebaseOptions {
     authDomain: 'application-4db6b.firebaseapp.com',
     storageBucket: 'application-4db6b.firebasestorage.app',
     measurementId: 'G-H0SMPPZW66',
+  );
+
+  static const FirebaseOptions macos = FirebaseOptions(
+    apiKey: 'AIzaSyBmxRdnW5KBSEhJsTK1xc7VHwXKo8EPA6w',
+    appId: '1:724793561198:ios:21ed0534d7882d6e94d67f',
+    messagingSenderId: '724793561198',
+    projectId: 'application-4db6b',
+    storageBucket: 'application-4db6b.firebasestorage.app',
+    iosBundleId: 'com.example.chatApplication',
+  );
+
+  static const FirebaseOptions ios = FirebaseOptions(
+    apiKey: 'AIzaSyBmxRdnW5KBSEhJsTK1xc7VHwXKo8EPA6w',
+    appId: '1:724793561198:ios:21ed0534d7882d6e94d67f',
+    messagingSenderId: '724793561198',
+    projectId: 'application-4db6b',
+    storageBucket: 'application-4db6b.firebasestorage.app',
+    iosBundleId: 'com.example.chatApplication',
+  );
+
+  static const FirebaseOptions android = FirebaseOptions(
+    apiKey: 'AIzaSyDloRdzYRj4GgHsTRQLOHU6z2ZjFgomvno',
+    appId: '1:724793561198:android:015f92b4ef17e37194d67f',
+    messagingSenderId: '724793561198',
+    projectId: 'application-4db6b',
+    storageBucket: 'application-4db6b.firebasestorage.app',
+  );
+
+  static const FirebaseOptions windows = FirebaseOptions(
+    apiKey: 'AIzaSyAoR-hkWUD867rflKTrsMaYwzbtNgcQBB0',
+    appId: '1:724793561198:web:5c2708d650e1109794d67f',
+    messagingSenderId: '724793561198',
+    projectId: 'application-4db6b',
+    authDomain: 'application-4db6b.firebaseapp.com',
+    storageBucket: 'application-4db6b.firebasestorage.app',
+    measurementId: 'G-JFJK7QZ8DJ',
   );
 
 }
