@@ -5,7 +5,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
-import 'package:emoji_picker_flutter/src/recent_tab_behavior.dart';
 
 void main() async {
   // Ensure Flutter bindings are initialized
@@ -1360,7 +1359,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
   final List<Map<String, dynamic>> chats = [
     {
       'avatar': 'https://randomuser.me/api/portraits/men/1.jpg',
-      'name': 'Ayesha Khan',
+      'name': 'Shahzaib Khan',
       'time': '10:08 PM',
       'message': 'See you at the meeting!',
       'unread': 1,
