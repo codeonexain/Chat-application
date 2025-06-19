@@ -1,12 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.chat_application">
 
-    <!-- ✅ Internet permission -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
     <application
         android:label="chat_application"
-        android:name="io.flutter.plugins.firebase.core.FlutterFirebaseCoreApplication"
         android:icon="@mipmap/ic_launcher">
 
         <activity
@@ -29,13 +27,11 @@
             </intent-filter>
         </activity>
 
-        <!-- ✅ Required for Flutter plugins -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
 
-    <!-- Optional: allows querying text-processing apps -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />

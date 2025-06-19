@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 buildscript {
     repositories {
         google()
@@ -5,6 +7,7 @@ buildscript {
     }
     dependencies {
         classpath("com.google.gms:google-services:4.4.2") // ✅ upgraded version
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.22") // ✅ ensure Kotlin Gradle plugin is available
     }
 }
 
@@ -23,8 +26,17 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 
+// ✅ Force all subprojects to use Java 17 and Kotlin JVM target 17
 subprojects {
     project.evaluationDependsOn(":app")
+
+    plugins.withId("org.jetbrains.kotlin.android") {
+        tasks.withType<KotlinCompile>().configureEach {
+            kotlinOptions {
+                jvmTarget = "17"
+            }
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

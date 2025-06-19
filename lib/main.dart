@@ -4,7 +4,6 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
-import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 
 void main() async {
   // Ensure Flutter bindings are initialized
@@ -1866,7 +1865,6 @@ class ChatDetailScreen extends StatefulWidget {
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
   late List<Map<String, dynamic>> messages;
   final TextEditingController _controller = TextEditingController();
-  bool _showEmojiPicker = false;
 
   @override
   void initState() {
@@ -1882,13 +1880,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _controller.clear();
       });
     }
-  }
-
-  void _onEmojiSelected(String emoji) {
-    _controller.text += emoji;
-    _controller.selection = TextSelection.fromPosition(
-      TextPosition(offset: _controller.text.length),
-    );
   }
 
   @override
@@ -1987,15 +1978,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               children: [
                 Row(
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.emoji_emotions_outlined, color: Colors.white70),
-                      onPressed: () {
-                        FocusScope.of(context).unfocus();
-                        setState(() {
-                          _showEmojiPicker = !_showEmojiPicker;
-                        });
-                      },
-                    ),
                     Expanded(
                       child: TextField(
                         controller: _controller,
@@ -2005,13 +1987,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                           hintStyle: TextStyle(color: Colors.white54),
                           border: InputBorder.none,
                         ),
-                        onTap: () {
-                          if (_showEmojiPicker) {
-                            setState(() {
-                              _showEmojiPicker = false;
-                            });
-                          }
-                        },
                       ),
                     ),
                     IconButton(
@@ -2024,37 +1999,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                     ),
                   ],
                 ),
-                if (_showEmojiPicker)
-                  SizedBox(
-                    height: 250,
-                    child: EmojiPicker(
-                      onEmojiSelected: (category, emoji) {
-                        _onEmojiSelected(emoji.emoji);
-                      },
-                      config: Config(
-                        columns: 7,
-                        emojiSizeMax: 32,
-                        verticalSpacing: 0,
-                        horizontalSpacing: 0,
-                        gridPadding: EdgeInsets.zero,
-                        initCategory: Category.RECENT,
-                        bgColor: Color(0xFF222B32),
-                        indicatorColor: Color(0xFF25D366),
-                        iconColor: Colors.grey,
-                        iconColorSelected: Color(0xFF25D366),
-                        backspaceColor: Color(0xFF25D366),
-                        skinToneDialogBgColor: Colors.white,
-                        skinToneIndicatorColor: Color(0xFF25D366),
-                        enableSkinTones: true,
-                        recentTabBehavior: RecentTabBehavior.RECENT,
-                        recentsLimit: 28,
-                        noRecents: Text('No Recents', style: TextStyle(fontSize: 20, color: Colors.white54)),
-                        tabIndicatorAnimDuration: kTabScrollDuration,
-                        categoryIcons: const CategoryIcons(),
-                        buttonMode: ButtonMode.MATERIAL,
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),
