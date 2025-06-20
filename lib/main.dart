@@ -225,14 +225,46 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
   @override
   void dispose() {
     _tabController.dispose();
+    _loginEmailController.dispose();
+    _loginPasswordController.dispose();
+    _signUpNameController.dispose();
+    _signUpEmailController.dispose();
+    _signUpPasswordController.dispose();
+    _signUpConfirmPasswordController.dispose();
     super.dispose();
   }
+
+  // Login controllers and errors
+  final _loginEmailController = TextEditingController();
+  final _loginPasswordController = TextEditingController();
+  String? _loginEmailError;
+  String? _loginPasswordError;
+
+  // SignUp controllers and errors
+  final _signUpNameController = TextEditingController();
+  final _signUpEmailController = TextEditingController();
+  final _signUpPasswordController = TextEditingController();
+  final _signUpConfirmPasswordController = TextEditingController();
+  String? _signUpNameError;
+  String? _signUpEmailError;
+  String? _signUpPasswordError;
+  String? _signUpConfirmPasswordError;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
-        color: Colors.black,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF25D366),
+              Color(0xFF128C7E),
+              Color(0xFF075E54),
+            ],
+          ),
+        ),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -355,31 +387,26 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildLoginTab() {
-    final emailController = TextEditingController();
-    final passwordController = TextEditingController();
-    String? emailError;
-    String? passwordError;
-
     return Padding(
       padding: const EdgeInsets.all(24.0),
       child: Column(
         children: [
           // Email Field
           _buildTextField(
-            controller: emailController,
+            controller: _loginEmailController,
             label: 'Email',
             icon: Icons.email,
-            errorText: emailError,
+            errorText: _loginEmailError,
             keyboardType: TextInputType.emailAddress,
           ),
           const SizedBox(height: 20),
 
           // Password Field
           _buildTextField(
-            controller: passwordController,
+            controller: _loginPasswordController,
             label: 'Password',
             icon: Icons.lock,
-            errorText: passwordError,
+            errorText: _loginPasswordError,
             isPassword: true,
           ),
           const SizedBox(height: 16),
@@ -390,7 +417,7 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
             child: TextButton(
               onPressed: () async {
                 // Show dialog to enter email
-                final TextEditingController resetEmailController = TextEditingController(text: emailController.text);
+                final TextEditingController resetEmailController = TextEditingController(text: _loginEmailController.text);
                 String? errorText;
                 await showDialog(
                   context: context,
@@ -469,13 +496,26 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
             height: 50,
             child: ElevatedButton(
               onPressed: _isLoading ? null : () async {
-                // Basic validation
-                if (emailController.text.isEmpty || !emailController.text.contains('@')) {
-                  setState(() => emailError = 'Please enter a valid email');
-                  return;
+                final email = _loginEmailController.text.trim();
+                final password = _loginPasswordController.text;
+
+                String? emailError;
+                String? passwordError;
+
+                if (email.isEmpty || !email.contains('@')) {
+                  emailError = 'Please enter a valid email';
                 }
-                if (passwordController.text.isEmpty) {
-                  setState(() => passwordError = 'Please enter your password');
+
+                if (password.isEmpty) {
+                  passwordError = 'Please enter your password';
+                }
+
+                setState(() {
+                  _loginEmailError = emailError;
+                  _loginPasswordError = passwordError;
+                });
+
+                if (emailError != null || passwordError != null) {
                   return;
                 }
 
@@ -484,8 +524,8 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
                 try {
                   // Sign in with Firebase Auth
                   final UserCredential userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-                    email: emailController.text.trim(),
-                    password: passwordController.text,
+                    email: email,
+                    password: password,
                   );
                   
                   // Update last seen timestamp in Firestore
@@ -591,54 +631,45 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildSignUpTab() {
-    final nameController = TextEditingController();
-    final emailController = TextEditingController();
-    final passwordController = TextEditingController();
-    final confirmPasswordController = TextEditingController();
-    String? nameError;
-    String? emailError;
-    String? passwordError;
-    String? confirmPasswordError;
-
     return Padding(
       padding: const EdgeInsets.all(24.0),
       child: Column(
         children: [
           // Name Field
           _buildTextField(
-            controller: nameController,
+            controller: _signUpNameController,
             label: 'Full Name',
             icon: Icons.person,
-            errorText: nameError,
+            errorText: _signUpNameError,
           ),
           const SizedBox(height: 20),
 
           // Email Field
           _buildTextField(
-            controller: emailController,
+            controller: _signUpEmailController,
             label: 'Email',
             icon: Icons.email,
-            errorText: emailError,
+            errorText: _signUpEmailError,
             keyboardType: TextInputType.emailAddress,
           ),
           const SizedBox(height: 20),
 
           // Password Field
           _buildTextField(
-            controller: passwordController,
+            controller: _signUpPasswordController,
             label: 'Password',
             icon: Icons.lock,
-            errorText: passwordError,
+            errorText: _signUpPasswordError,
             isPassword: true,
           ),
           const SizedBox(height: 20),
 
           // Confirm Password Field
           _buildTextField(
-            controller: confirmPasswordController,
+            controller: _signUpConfirmPasswordController,
             label: 'Confirm Password',
             icon: Icons.lock_outline,
-            errorText: confirmPasswordError,
+            errorText: _signUpConfirmPasswordError,
             isPassword: true,
           ),
           const SizedBox(height: 24),
@@ -649,21 +680,37 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
             height: 50,
             child: ElevatedButton(
               onPressed: _isLoading ? null : () async {
-                // Validate inputs
-                if (nameController.text.isEmpty) {
-                  setState(() => nameError = 'Please enter your name');
-                  return;
+                final name = _signUpNameController.text.trim();
+                final email = _signUpEmailController.text.trim();
+                final password = _signUpPasswordController.text;
+                final confirmPassword = _signUpConfirmPasswordController.text;
+
+                String? nameError;
+                String? emailError;
+                String? passwordError;
+                String? confirmPasswordError;
+
+                if (name.isEmpty) {
+                  nameError = 'Please enter your name';
                 }
-                if (emailController.text.isEmpty || !emailController.text.contains('@')) {
-                  setState(() => emailError = 'Please enter a valid email');
-                  return;
+                if (email.isEmpty || !email.contains('@')) {
+                  emailError = 'Please enter a valid email';
                 }
-                if (passwordController.text.length < 6) {
-                  setState(() => passwordError = 'Password must be at least 6 characters');
-                  return;
+                if (password.length < 6) {
+                  passwordError = 'Password must be at least 6 characters';
                 }
-                if (passwordController.text != confirmPasswordController.text) {
-                  setState(() => confirmPasswordError = 'Passwords do not match');
+                if (password != confirmPassword) {
+                  confirmPasswordError = 'Passwords do not match';
+                }
+
+                setState(() {
+                  _signUpNameError = nameError;
+                  _signUpEmailError = emailError;
+                  _signUpPasswordError = passwordError;
+                  _signUpConfirmPasswordError = confirmPasswordError;
+                });
+
+                if (nameError != null || emailError != null || passwordError != null || confirmPasswordError != null) {
                   return;
                 }
 
@@ -672,18 +719,18 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
                 try {
                   // Create user with Firebase Auth
                   final UserCredential userCredential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-                    email: emailController.text.trim(),
-                    password: passwordController.text,
+                    email: email,
+                    password: password,
                   );
                   
                   // Update user display name
-                  await userCredential.user!.updateDisplayName(nameController.text.trim());
+                  await userCredential.user!.updateDisplayName(name);
                   
                   // Store user profile in Firestore
                   await FirebaseFirestore.instance.collection('users').doc(userCredential.user!.uid).set({
                     'uid': userCredential.user!.uid,
-                    'email': emailController.text.trim(),
-                    'displayName': nameController.text.trim(),
+                    'email': email,
+                    'displayName': name,
                     'photoURL': userCredential.user!.photoURL ?? '',
                     'createdAt': FieldValue.serverTimestamp(),
                     'lastSeen': FieldValue.serverTimestamp(),
@@ -707,8 +754,8 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
                     Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (context) => OtpVerificationScreen(
-                          email: emailController.text,
-                          name: nameController.text,
+                          email: email,
+                          name: name,
                           user: userCredential.user!,
                         ),
                       ),
@@ -2107,7 +2154,27 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                             : Colors.grey[800],
                         borderRadius: BorderRadius.circular(16),
                       ),
-                      child: Text(msg['text'], style: const TextStyle(color: Colors.black)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(msg['text'], style: const TextStyle(color: Colors.black)),
+                          if (msg['isMe'])
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _formatTime(DateTime.now()),
+                                  style: const TextStyle(
+                                    color: Colors.black54,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(Icons.check, size: 14, color: Colors.black54),
+                              ],
+                            ),
+                        ],
+                      ),
                     ),
                   );
                 }
@@ -2120,6 +2187,18 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               children: [
                 Row(
                   children: [
+                    IconButton(
+                      icon: const Icon(Icons.emoji_emotions, color: Colors.white70),
+                      onPressed: () {
+                        // TODO: Open emoji picker
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.attach_file, color: Colors.white70),
+                      onPressed: () {
+                        // TODO: Handle document/file send
+                      },
+                    ),
                     Expanded(
                       child: TextField(
                         controller: _controller,
@@ -2129,6 +2208,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                           hintStyle: TextStyle(color: Colors.white54),
                           border: InputBorder.none,
                         ),
+                        onSubmitted: (_) => _sendMessage(),
+                        textInputAction: TextInputAction.send,
                       ),
                     ),
                     GestureDetector(
@@ -2151,6 +2232,11 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         ],
       ),
     );
+  }
+
+  String _formatTime(DateTime time) {
+    // Format time as HH:mm (24-hour)
+    return "${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}";
   }
 }
 
