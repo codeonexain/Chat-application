@@ -4,6 +4,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
+import 'package:record/record.dart';
+import 'dart:io';
 
 void main() async {
   // Ensure Flutter bindings are initialized
@@ -1921,11 +1923,21 @@ class ChatDetailScreen extends StatefulWidget {
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
   late List<Map<String, dynamic>> messages;
   final TextEditingController _controller = TextEditingController();
+  final AudioRecorder _audioRecorder = AudioRecorder();
+  bool _isRecording = false;
+  String? _recordedFilePath;
 
   @override
   void initState() {
     super.initState();
     messages = List<Map<String, dynamic>>.from(widget.messages);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _audioRecorder.dispose();
+    super.dispose();
   }
 
   void _sendMessage() {
@@ -1935,6 +1947,55 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         messages.add({'text': text, 'isMe': true});
         _controller.clear();
       });
+    }
+  }
+
+  Future<void> _startRecording() async {
+    if (await _audioRecorder.hasPermission()) {
+      final directory = await Directory.systemTemp.createTemp();
+      final filePath = '${directory.path}/voice_message_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _audioRecorder.start(const RecordConfig(), path: filePath);
+      setState(() {
+        _isRecording = true;
+        _recordedFilePath = filePath;
+      });
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Microphone permission denied'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _stopRecording() async {
+    if (_isRecording) {
+      final path = await _audioRecorder.stop();
+      setState(() {
+        _isRecording = false;
+      });
+      if (path != null) {
+        setState(() {
+          messages.add({'text': '[Voice message sent]', 'isMe': true, 'audioPath': path});
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Voice message sent!'), backgroundColor: Colors.green),
+          );
+        }
+      }
+    }
+  }
+
+  void _playVoiceMessage(String audioPath) async {
+    // For demo: open the file with the default player (not in-app playback)
+    // In production, use an audio player package for in-app playback
+    if (await File(audioPath).exists()) {
+      // You can use just_audio or audioplayers for in-app playback
+      // For now, just show a snackbar
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Audio file saved at: $audioPath')),
+      );
     }
   }
 
@@ -2008,23 +2069,48 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               itemCount: messages.length,
               itemBuilder: (context, index) {
                 final msg = messages[index];
-                return Align(
-                  alignment: msg['isMe']
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(vertical: 2),
-                    padding: const EdgeInsets.symmetric(
-                        vertical: 10, horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: msg['isMe']
-                          ? Colors.green[100]
-                          : Colors.grey[800],
-                      borderRadius: BorderRadius.circular(16),
+                if (msg.containsKey('audioPath')) {
+                  // Voice message
+                  return Align(
+                    alignment: msg['isMe'] ? Alignment.centerRight : Alignment.centerLeft,
+                    child: GestureDetector(
+                      onTap: () => _playVoiceMessage(msg['audioPath']),
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(vertical: 2),
+                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: msg['isMe'] ? Colors.green[100] : Colors.grey[800],
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.play_arrow, color: Colors.black),
+                            const SizedBox(width: 8),
+                            const Text('Voice message', style: TextStyle(color: Colors.black)),
+                          ],
+                        ),
+                      ),
                     ),
-                    child: Text(msg['text'], style: const TextStyle(color: Colors.black)),
-                  ),
-                );
+                  );
+                } else {
+                  // Text message
+                  return Align(
+                    alignment: msg['isMe'] ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 10, horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: msg['isMe']
+                            ? Colors.green[100]
+                            : Colors.grey[800],
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(msg['text'], style: const TextStyle(color: Colors.black)),
+                    ),
+                  );
+                }
               },
             ),
           ),
@@ -2045,9 +2131,13 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.mic, color: Colors.white70),
-                      onPressed: () {}, // Placeholder for mic
+                    GestureDetector(
+                      onLongPressStart: (_) => _startRecording(),
+                      onLongPressEnd: (_) => _stopRecording(),
+                      child: Icon(
+                        Icons.mic,
+                        color: _isRecording ? Colors.red : Colors.white70,
+                      ),
                     ),
                     IconButton(
                       icon: const Icon(Icons.send, color: Colors.green),
