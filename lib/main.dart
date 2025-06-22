@@ -124,15 +124,27 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
   void _navigateIfReady() {
     if (_firebaseInitialized && _timerDone && !_navigated && mounted) {
       _navigated = true;
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          pageBuilder: (context, animation, secondaryAnimation) => const AuthScreen(),
-          transitionsBuilder: (context, animation, secondaryAnimation, child) {
-            return FadeTransition(opacity: animation, child: child);
-          },
-          transitionDuration: const Duration(milliseconds: 500),
-        ),
-      );
+      final user = FirebaseAuth.instance.currentUser;
+      
+      if (user != null) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (context) => WhatsAppHomePage(
+              displayName: user.displayName,
+            ),
+          ),
+        );
+      } else {
+        Navigator.of(context).pushReplacement(
+          PageRouteBuilder(
+            pageBuilder: (context, animation, secondaryAnimation) => const AuthScreen(),
+            transitionsBuilder: (context, animation, secondaryAnimation, child) {
+              return FadeTransition(opacity: animation, child: child);
+            },
+            transitionDuration: const Duration(milliseconds: 500),
+          ),
+        );
+      }
     }
   }
 
@@ -736,6 +748,7 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
                     'photoURL': userCredential.user!.photoURL ?? '',
                     'createdAt': FieldValue.serverTimestamp(),
                     'lastSeen': FieldValue.serverTimestamp(),
+                    'about': 'Hey there! I am using WhatsApp.',
                   });
                   
                   // Send email verification
@@ -1581,6 +1594,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
       'message': 'See you at the meeting!',
       'unread': 1,
       'muted': false,
+      'uid': 'user1',
       'messages': [
         {'text': 'Hi!', 'isMe': false},
         {'text': 'See you at the meeting!', 'isMe': false},
@@ -1593,6 +1607,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
       'message': 'Thanks!',
       'unread': 0,
       'muted': true,
+      'uid': 'user2',
       'messages': [
         {'text': 'Can you send the file?', 'isMe': true},
         {'text': 'Thanks!', 'isMe': false},
@@ -1605,6 +1620,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
       'message': 'Dinner at 8?',
       'unread': 2,
       'muted': false,
+      'uid': 'group1',
       'messages': [
         {'text': 'Dinner at 8?', 'isMe': false},
       ],
@@ -1616,6 +1632,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
       'message': 'Project deadline extended.',
       'unread': 0,
       'muted': true,
+      'uid': 'group2',
       'messages': [
         {'text': 'Project deadline extended.', 'isMe': false},
       ],
@@ -1727,6 +1744,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
             name: existingChat.first['name'],
             avatar: existingChat.first['avatar'] ?? '',
             messages: List<Map<String, dynamic>>.from(existingChat.first['messages']),
+            receiverId: existingChat.first['uid'],
           ),
         ),
       );
@@ -1755,6 +1773,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
             name: displayName,
             avatar: photoURL,
             messages: [],
+            receiverId: 'newChat',
           ),
         ),
       );
@@ -2052,6 +2071,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                   name: chat['name'],
                   avatar: chat['avatar'],
                   messages: List<Map<String, dynamic>>.from(chat['messages']),
+                  receiverId: chat['uid'],
                 ),
               ),
             );
@@ -2070,9 +2090,6 @@ class _ChatListScreenState extends State<ChatListScreen> {
     bool muted = false,
     required VoidCallback onTap,
   }) {
-    final bool isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-    final Color titleColor = isMobile ? Colors.black : Colors.white;
-    final Color subtitleColor = isMobile ? Colors.black54 : Colors.white70;
     final Color timeColor = unread > 0 ? const Color(0xFF00A884) : Colors.white54;
 
     return Container(
@@ -2086,7 +2103,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
             : CircleAvatar(
                 backgroundColor: Colors.grey[700],
                 radius: 24,
-                child: Icon(Icons.person, color: Colors.white),
+                child: const Icon(Icons.person, color: Colors.white),
               ),
         title: Row(
           children: [
@@ -2116,8 +2133,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
             Expanded(
               child: Text(
                 message,
-                style: TextStyle(
-                  color: subtitleColor,
+                style: const TextStyle(
+                  color: Colors.white70,
                   fontSize: 14,
                 ),
                 overflow: TextOverflow.ellipsis,
@@ -2157,7 +2174,8 @@ class ChatDetailScreen extends StatefulWidget {
   final String name;
   final String avatar;
   final List<Map<String, dynamic>> messages;
-  const ChatDetailScreen({super.key, required this.name, required this.avatar, required this.messages});
+  final String receiverId;
+  const ChatDetailScreen({super.key, required this.name, required this.avatar, required this.messages, required this.receiverId});
 
   @override
   State<ChatDetailScreen> createState() => _ChatDetailScreenState();
@@ -2256,7 +2274,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   )
                 : CircleAvatar(
                     backgroundColor: Colors.grey[700],
-                    child: Icon(Icons.person, color: Colors.white),
+                    child: const Icon(Icons.person, color: Colors.white),
                   ),
             const SizedBox(width: 8),
             Expanded(
@@ -2265,6 +2283,16 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.search),
+            tooltip: 'Search Messages',
+            onPressed: () {
+              showSearch(
+                context: context,
+                delegate: MessageSearchDelegate(messages),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.call),
             tooltip: 'Voice Call',
@@ -2353,7 +2381,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Text(msg['text'], style: const TextStyle(color: Colors.black)),
+                          Text(
+                            msg['text'],
+                            style: TextStyle(color: msg['isMe'] ? Colors.black : Colors.white),
+                          ),
                           if (msg['isMe'])
                             Row(
                               mainAxisSize: MainAxisSize.min,
@@ -2366,7 +2397,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 4),
-                                Icon(Icons.check, size: 14, color: Colors.black54),
+                                const Icon(Icons.check, size: 14, color: Colors.black54),
                               ],
                             ),
                         ],
@@ -2436,6 +2467,164 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   }
 }
 
+class MessageSearchDelegate extends SearchDelegate<String> {
+  final List<Map<String, dynamic>> messages;
+
+  MessageSearchDelegate(this.messages);
+
+  @override
+  List<Widget> buildActions(BuildContext context) {
+    return [
+      IconButton(
+        icon: const Icon(Icons.clear),
+        onPressed: () {
+          query = '';
+        },
+      ),
+    ];
+  }
+
+  @override
+  Widget buildLeading(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.arrow_back),
+      onPressed: () {
+        close(context, '');
+      },
+    );
+  }
+
+  @override
+  Widget buildResults(BuildContext context) {
+    return _buildSearchResults();
+  }
+
+  @override
+  Widget buildSuggestions(BuildContext context) {
+    return _buildSearchResults();
+  }
+
+  Widget _buildSearchResults() {
+    if (query.isEmpty) {
+      return const Center(
+        child: Text('Type to search messages'),
+      );
+    }
+
+    final filteredMessages = messages.where((message) {
+      if (message.containsKey('audioPath')) {
+        return false; // Skip voice messages in text search
+      }
+      final text = message['text']?.toLowerCase() ?? '';
+      return text.contains(query.toLowerCase());
+    }).toList();
+
+    if (filteredMessages.isEmpty) {
+      return const Center(
+        child: Text('No messages found'),
+      );
+    }
+
+    return ListView.builder(
+      itemCount: filteredMessages.length,
+      itemBuilder: (context, index) {
+        final message = filteredMessages[index];
+        return ListTile(
+          leading: Icon(
+            message['isMe'] ? Icons.person : Icons.person_outline,
+            color: message['isMe'] ? Colors.green : Colors.grey,
+          ),
+          title: Text(
+            message['text'],
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: message['isMe'] ? Colors.green : Colors.black,
+            ),
+          ),
+          subtitle: Text(
+            message['isMe'] ? 'You' : 'Other',
+            style: TextStyle(
+              color: message['isMe'] ? Colors.green : Colors.grey,
+            ),
+          ),
+          onTap: () {
+            // You could scroll to this message in the chat
+            close(context, message['text']);
+          },
+        );
+      },
+    );
+  }
+}
+
+class UserSearchDelegate extends SearchDelegate<String> {
+  final List<Map<String, dynamic>> users;
+  final Function(Map<String, dynamic>) onUserSelected;
+
+  UserSearchDelegate(this.users, this.onUserSelected);
+
+  @override
+  List<Widget> buildActions(BuildContext context) {
+    return [
+      IconButton(
+        icon: const Icon(Icons.clear),
+        onPressed: () {
+          query = '';
+        },
+      ),
+    ];
+  }
+
+  @override
+  Widget buildLeading(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.arrow_back),
+      onPressed: () {
+        close(context, '');
+      },
+    );
+  }
+
+  @override
+  Widget buildResults(BuildContext context) {
+    return _buildSearchResults();
+  }
+
+  @override
+  Widget buildSuggestions(BuildContext context) {
+    return _buildSearchResults();
+  }
+
+  Widget _buildSearchResults() {
+    final filteredUsers = users.where((user) {
+      final name = user['displayName']?.toLowerCase() ?? '';
+      final about = user['about']?.toLowerCase() ?? '';
+      return name.contains(query.toLowerCase()) || about.contains(query.toLowerCase());
+    }).toList();
+
+    return ListView.builder(
+      itemCount: filteredUsers.length,
+      itemBuilder: (context, index) {
+        final user = filteredUsers[index];
+        final photoURL = user['photoURL'] as String? ?? '';
+        return ListTile(
+          leading: CircleAvatar(
+            backgroundImage: photoURL.isNotEmpty ? NetworkImage(photoURL) : null,
+            backgroundColor: Colors.grey[700],
+            child: photoURL.isEmpty ? const Icon(Icons.person, color: Colors.white) : null,
+          ),
+          title: Text(user['displayName'] ?? 'No Name'),
+          subtitle: Text(user['about'] ?? 'No status'),
+          onTap: () {
+            onUserSelected(user);
+            close(context, '');
+          },
+        );
+      },
+    );
+  }
+}
+
 class UpdatesPage extends StatelessWidget {
   const UpdatesPage({super.key});
 
@@ -2487,14 +2676,35 @@ class NewChatScreen extends StatefulWidget {
 }
 
 class _NewChatScreenState extends State<NewChatScreen> {
-  List<Map<String, dynamic>> _users = [];
+  List<Map<String, dynamic>> _allUsers = [];
+  List<Map<String, dynamic>> _foundUsers = [];
   bool _isLoading = true;
   final String _currentUserId = FirebaseAuth.instance.currentUser?.uid ?? '';
+  final TextEditingController _searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _fetchUsers();
+    _searchController.addListener(_filterUsers);
+  }
+
+  @override
+  void dispose() {
+    _searchController.removeListener(_filterUsers);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _filterUsers() {
+    final query = _searchController.text.toLowerCase();
+    setState(() {
+      _foundUsers = _allUsers.where((user) {
+        final name = user['displayName']?.toLowerCase() ?? '';
+        final about = user['about']?.toLowerCase() ?? '';
+        return name.contains(query) || about.contains(query);
+      }).toList();
+    });
   }
 
   Future<void> _fetchUsers() async {
@@ -2508,7 +2718,8 @@ class _NewChatScreenState extends State<NewChatScreen> {
 
       if (mounted) {
         setState(() {
-          _users = usersData;
+          _allUsers = usersData;
+          _foundUsers = usersData;
           _isLoading = false;
         });
       }
@@ -2529,6 +2740,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
           name: user['displayName'] ?? 'Unknown',
           avatar: user['photoURL'] ?? '',
           messages: const [],
+          receiverId: user['uid'],
         ),
       ),
     );
@@ -2540,13 +2752,25 @@ class _NewChatScreenState extends State<NewChatScreen> {
       appBar: AppBar(
         title: const Text('Select contact'),
         backgroundColor: const Color(0xFF202C33),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.search, color: Colors.white70),
+            onPressed: () {
+              // Show search bar
+              showSearch(
+                context: context,
+                delegate: UserSearchDelegate(_allUsers, _startChatWithUser),
+              );
+            },
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView.builder(
-              itemCount: _users.length,
+              itemCount: _foundUsers.length,
               itemBuilder: (context, index) {
-                final user = _users[index];
+                final user = _foundUsers[index];
                 final photoURL = user['photoURL'] as String? ?? '';
                 return ListTile(
                   leading: CircleAvatar(
@@ -2555,7 +2779,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                     child: photoURL.isEmpty ? const Icon(Icons.person, color: Colors.white) : null,
                   ),
                   title: Text(user['displayName'] ?? 'No Name', style: const TextStyle(color: Colors.white)),
-                  subtitle: Text(user['email'] ?? 'No Email', style: const TextStyle(color: Colors.white70)),
+                  subtitle: Text(user['about'] ?? 'No status', style: const TextStyle(color: Colors.white70)),
                   onTap: () => _startChatWithUser(user),
                 );
               },
@@ -2577,6 +2801,7 @@ class _ProfilePageState extends State<ProfilePage> {
   final user = FirebaseAuth.instance.currentUser;
   late TextEditingController _nameController;
   late TextEditingController _emailController;
+  late TextEditingController _aboutController;
   String? _photoURL;
   bool _isSaving = false;
 
@@ -2585,13 +2810,27 @@ class _ProfilePageState extends State<ProfilePage> {
     super.initState();
     _nameController = TextEditingController(text: user?.displayName ?? '');
     _emailController = TextEditingController(text: user?.email ?? '');
+    _aboutController = TextEditingController(text: 'Loading about...');
     _photoURL = user?.photoURL;
+    _loadUserAbout();
+  }
+
+  Future<void> _loadUserAbout() async {
+    if (user != null) {
+      final userDoc = await FirebaseFirestore.instance.collection('users').doc(user!.uid).get();
+      if (mounted && userDoc.exists) {
+        setState(() {
+          _aboutController.text = userDoc.data()?['about'] ?? 'Hey there! I am using WhatsApp.';
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
+    _aboutController.dispose();
     super.dispose();
   }
 
@@ -2599,9 +2838,15 @@ class _ProfilePageState extends State<ProfilePage> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isSaving = true);
     try {
+      // Update display name
       await user?.updateDisplayName(_nameController.text.trim());
-      // Email update requires re-authentication, so we skip it for now
-      // Optionally, update photoURL if you add image picker
+      
+      // Update 'about' in Firestore
+      await FirebaseFirestore.instance.collection('users').doc(user!.uid).update({
+        'displayName': _nameController.text.trim(),
+        'about': _aboutController.text.trim(),
+      });
+
       await user?.reload();
       setState(() => _isSaving = false);
       if (mounted) {
@@ -2666,6 +2911,15 @@ class _ProfilePageState extends State<ProfilePage> {
                   labelText: 'Email',
                   border: OutlineInputBorder(),
                 ),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _aboutController,
+                decoration: const InputDecoration(
+                  labelText: 'About',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => value == null || value.isEmpty ? 'Enter something about yourself' : null,
               ),
               const SizedBox(height: 32),
               SizedBox(
