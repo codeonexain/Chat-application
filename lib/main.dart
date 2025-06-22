@@ -7,6 +7,7 @@ import 'firebase_options.dart';
 import 'package:record/record.dart';
 import 'dart:io';
 import 'settings_page.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 void main() async {
   // Ensure Flutter bindings are initialized
@@ -846,21 +847,22 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
       obscureText: isPassword,
       keyboardType: keyboardType,
       style: const TextStyle(
-        color: Colors.black87,
+        color: Colors.white,
         fontSize: 16,
       ),
       decoration: InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(
-          color: Colors.grey,
+          color: Colors.white70,
           fontSize: 16,
         ),
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         prefixIcon: Icon(
           icon,
-          color: Colors.grey[600],
+          color: Colors.white70,
         ),
         filled: true,
-        fillColor: Colors.grey[50],
+        fillColor: const Color(0xFF2A3942),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
@@ -1314,8 +1316,178 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
     setState(() {}); // Refresh in case user updated profile
   }
 
+  Future<void> _handleLogout() async {
+    // Show confirmation dialog
+    bool? shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF202C33),
+          title: const Text(
+            'Logout',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: const Text(
+            'Are you sure you want to logout?',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 16,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text(
+                'No',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF25D366),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text(
+                'Yes',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    // If user confirms logout
+    if (shouldLogout == true) {
+      await FirebaseAuth.instance.signOut();
+      if (context.mounted) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const AuthScreen()),
+          (route) => false,
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    
+    if (isMobile) {
+      return _buildMobileLayout();
+    }
+    
+    return _buildDesktopLayout();
+  }
+  
+  PreferredSizeWidget? _buildMobileAppBar() {
+    if (_selectedIndex == 0) { // Chats
+      return AppBar(
+        title: const Text('WhatsApp', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+        backgroundColor: const Color(0xFF202C33),
+        elevation: 0,
+        automaticallyImplyLeading: false, // No back button
+        actions: [
+          IconButton(icon: const Icon(Icons.camera_alt_outlined, color: Colors.white70), onPressed: () {}),
+          PopupMenuButton<String>(
+            onSelected: (value) {
+              if (value == 'settings') {
+                 Navigator.of(context).push(
+                   MaterialPageRoute(builder: (context) => const SettingsPage()),
+                 );
+              } else if (value == 'logout') {
+                _handleLogout();
+              }
+            },
+            icon: const Icon(Icons.more_vert, color: Colors.white70),
+            itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              const PopupMenuItem<String>(
+                value: 'settings',
+                child: Text('Settings'),
+              ),
+              const PopupMenuItem<String>(
+                value: 'logout',
+                child: Text('Logout'),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+    // App bar for other tabs can be defined here
+    return AppBar(
+      title: Text(_pages[_selectedIndex].runtimeType.toString().replaceAll('Page', '')),
+      backgroundColor: const Color(0xFF202C33),
+      elevation: 0,
+    );
+  }
+
+  Widget _buildMobileLayout() {
+    return Scaffold(
+      appBar: _buildMobileAppBar(),
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: _pages,
+      ),
+      floatingActionButton: _selectedIndex == 0
+          ? FloatingActionButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (context) => const NewChatScreen()),
+                );
+              },
+              backgroundColor: const Color(0xFF00A884),
+              child: const Icon(Icons.add_comment, color: Colors.white),
+            )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        onDestinationSelected: (int index) {
+          setState(() {
+            _selectedIndex = index;
+          });
+        },
+        indicatorColor: const Color(0xFF00A884),
+        selectedIndex: _selectedIndex,
+        destinations: const <Widget>[
+          NavigationDestination(
+            selectedIcon: Icon(Icons.chat_bubble),
+            icon: Icon(Icons.chat_bubble_outline),
+            label: 'Chats',
+          ),
+          NavigationDestination(
+            selectedIcon: Icon(Icons.update),
+            icon: Icon(Icons.update_outlined),
+            label: 'Updates',
+          ),
+          NavigationDestination(
+            selectedIcon: Icon(Icons.groups),
+            icon: Icon(Icons.groups_outlined),
+            label: 'Communities',
+          ),
+          NavigationDestination(
+            selectedIcon: Icon(Icons.call),
+            icon: Icon(Icons.call_outlined),
+            label: 'Calls',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopLayout() {
     return Scaffold(
       body: Row(
         children: [
@@ -1326,7 +1498,7 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
             child: Column(
               children: [
                 const SizedBox(height: 16),
-                CircleAvatar(
+                const CircleAvatar(
                   backgroundColor: Colors.green,
                   backgroundImage: AssetImage('assets/whatsapp.jpg'),
                 ),
@@ -1368,71 +1540,7 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.white),
-                  onPressed: () async {
-                    // Show confirmation dialog
-                    bool? shouldLogout = await showDialog<bool>(
-                      context: context,
-                      builder: (BuildContext context) {
-                        return AlertDialog(
-                          backgroundColor: const Color(0xFF202C33),
-                          title: const Text(
-                            'Logout',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          content: const Text(
-                            'Are you sure you want to logout?',
-                            style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 16,
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.of(context).pop(false),
-                              child: const Text(
-                                'No',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 16,
-                                ),
-                              ),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => Navigator.of(context).pop(true),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF25D366),
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              child: const Text(
-                                'Yes',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    );
-
-                    // If user confirms logout
-                    if (shouldLogout == true) {
-                      await FirebaseAuth.instance.signOut();
-                      if (context.mounted) {
-                        Navigator.of(context).pushAndRemoveUntil(
-                          MaterialPageRoute(builder: (context) => const AuthScreen()),
-                          (route) => false,
-                        );
-                      }
-                    }
-                  },
+                  onPressed: _handleLogout,
                   tooltip: 'Logout',
                 ),
                 const SizedBox(height: 16),
@@ -1518,6 +1626,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
   List<Map<String, dynamic>> _searchResults = [];
   bool _isSearching = false;
   bool _isLoadingSearch = false;
+  String _activeFilter = 'All';
 
   @override
   void dispose() {
@@ -1661,6 +1770,11 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    return isMobile ? _buildMobileChatView() : _buildDesktopChatView();
+  }
+  
+  Widget _buildDesktopChatView() {
     return Column(
       children: [
         // Header
@@ -1732,6 +1846,78 @@ class _ChatListScreenState extends State<ChatListScreen> {
               : _buildChatList(),
         ),
       ],
+    );
+  }
+
+  Widget _buildFilterChip(String label) {
+    final bool isSelected = _activeFilter == label;
+    return ChoiceChip(
+      label: Text(label, style: TextStyle(color: isSelected ? Colors.white : Colors.white70, fontWeight: FontWeight.bold)),
+      selected: isSelected,
+      onSelected: (bool selected) {
+        if (selected) {
+          setState(() {
+            _activeFilter = label;
+          });
+        }
+      },
+      backgroundColor: const Color(0xFF2A3942),
+      selectedColor: const Color(0xFF00A884),
+      shape: const StadiumBorder(),
+      showCheckmark: false,
+    );
+  }
+
+  Widget _buildMobileChatView() {
+    return Container(
+      color: const Color(0xFF0A0E21),
+      child: Column(
+        children: [
+          // Search bar
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: TextField(
+              controller: _searchController,
+              style: const TextStyle(color: Colors.white),
+              onChanged: _searchUsers,
+              decoration: InputDecoration(
+                hintText: 'Ask Meta AI or Search',
+                hintStyle: const TextStyle(color: Colors.white54),
+                prefixIcon: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12.0),
+                  child: Icon(Icons.search, color: Colors.white54),
+                ),
+                filled: true,
+                fillColor: const Color(0xFF2A3942),
+                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(30),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          // Filter chips
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            child: Row(
+              children: [
+                _buildFilterChip('All'),
+                const SizedBox(width: 8),
+                _buildFilterChip('Unread'),
+                const SizedBox(width: 8),
+                _buildFilterChip('Groups'),
+              ],
+            ),
+          ),
+          // List
+          Expanded(
+            child: _isSearching
+                ? _buildSearchResults()
+                : _buildChatList(),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1884,6 +2070,11 @@ class _ChatListScreenState extends State<ChatListScreen> {
     bool muted = false,
     required VoidCallback onTap,
   }) {
+    final bool isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    final Color titleColor = isMobile ? Colors.black : Colors.white;
+    final Color subtitleColor = isMobile ? Colors.black54 : Colors.white70;
+    final Color timeColor = unread > 0 ? const Color(0xFF00A884) : Colors.white54;
+
     return Container(
       color: Colors.transparent,
       child: ListTile(
@@ -1913,7 +2104,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
             Text(
               time,
               style: TextStyle(
-                color: unread > 0 ? Colors.green : Colors.white54,
+                color: timeColor,
                 fontSize: 12,
                 fontWeight: unread > 0 ? FontWeight.bold : FontWeight.normal,
               ),
@@ -1925,8 +2116,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
             Expanded(
               child: Text(
                 message,
-                style: const TextStyle(
-                  color: Colors.white70,
+                style: TextStyle(
+                  color: subtitleColor,
                   fontSize: 14,
                 ),
                 overflow: TextOverflow.ellipsis,
@@ -2283,6 +2474,92 @@ class CallsPage extends StatelessWidget {
         'Calls Page',
         style: TextStyle(fontSize: 22, color: Colors.white70),
       ),
+    );
+  }
+}
+
+// Screen to show all users to start a new chat
+class NewChatScreen extends StatefulWidget {
+  const NewChatScreen({super.key});
+
+  @override
+  State<NewChatScreen> createState() => _NewChatScreenState();
+}
+
+class _NewChatScreenState extends State<NewChatScreen> {
+  List<Map<String, dynamic>> _users = [];
+  bool _isLoading = true;
+  final String _currentUserId = FirebaseAuth.instance.currentUser?.uid ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchUsers();
+  }
+
+  Future<void> _fetchUsers() async {
+    try {
+      final querySnapshot = await FirebaseFirestore.instance.collection('users').get();
+      
+      final usersData = querySnapshot.docs
+          .map((doc) => doc.data())
+          .where((userData) => userData['uid'] != _currentUserId)
+          .toList();
+
+      if (mounted) {
+        setState(() {
+          _users = usersData;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to load users: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  void _startChatWithUser(Map<String, dynamic> user) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (context) => ChatDetailScreen(
+          name: user['displayName'] ?? 'Unknown',
+          avatar: user['photoURL'] ?? '',
+          messages: const [],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Select contact'),
+        backgroundColor: const Color(0xFF202C33),
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView.builder(
+              itemCount: _users.length,
+              itemBuilder: (context, index) {
+                final user = _users[index];
+                final photoURL = user['photoURL'] as String? ?? '';
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundImage: photoURL.isNotEmpty ? NetworkImage(photoURL) : null,
+                    backgroundColor: Colors.grey[700],
+                    child: photoURL.isEmpty ? const Icon(Icons.person, color: Colors.white) : null,
+                  ),
+                  title: Text(user['displayName'] ?? 'No Name', style: const TextStyle(color: Colors.white)),
+                  subtitle: Text(user['email'] ?? 'No Email', style: const TextStyle(color: Colors.white70)),
+                  onTap: () => _startChatWithUser(user),
+                );
+              },
+            ),
     );
   }
 }

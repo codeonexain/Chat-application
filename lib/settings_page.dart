@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'main.dart'; // To access ProfilePage
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -8,13 +11,49 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  // State variables for settings
+  final user = FirebaseAuth.instance.currentUser;
+  String _displayName = 'Loading...';
+  String _about = 'Loading...';
+  String? _photoURL;
+  
+  // State variables for other settings
   bool _isDarkMode = false;
   String _fontSize = 'Medium';
   bool _enableNotifications = true;
   String _lastSeen = 'Everyone';
   bool _readReceipts = true;
   bool _appLock = false;
+  
+  @override
+  void initState() {
+    super.initState();
+    _loadUserData();
+  }
+
+  Future<void> _loadUserData() async {
+    if (user != null) {
+      // Get display name and photo from FirebaseAuth
+      _displayName = user!.displayName ?? 'No Name';
+      _photoURL = user!.photoURL;
+
+      // Get 'about' from Firestore
+      final userDoc = await FirebaseFirestore.instance.collection('users').doc(user!.uid).get();
+      if (mounted && userDoc.exists) {
+        setState(() {
+          _about = userDoc.data()?['about'] ?? 'Hey there! I am using WhatsApp.';
+        });
+      } else {
+        setState(() {
+         _about = 'No about status found.';
+        });
+      }
+    } else {
+      setState(() {
+        _displayName = 'Not logged in';
+        _about = 'Not logged in';
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,15 +86,18 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildProfileSection() {
     return ListTile(
-      leading: const CircleAvatar(
+      leading: CircleAvatar(
         radius: 30,
-        backgroundImage: AssetImage('assets/whatsapp.jpg'), // Placeholder
+        backgroundImage: _photoURL != null && _photoURL!.isNotEmpty ? NetworkImage(_photoURL!) : null,
+        child: (_photoURL == null || _photoURL!.isEmpty) ? const Icon(Icons.person, size: 30) : null,
       ),
-      title: const Text('John Doe', style: TextStyle(fontWeight: FontWeight.bold)),
-      subtitle: const Text('Available'),
+      title: Text(_displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
+      subtitle: Text(_about, maxLines: 1, overflow: TextOverflow.ellipsis),
       trailing: const Icon(Icons.arrow_forward_ios, size: 16),
       onTap: () {
-        // Navigate to Profile Edit Page
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (context) => const ProfilePage()),
+        ).then((_) => _loadUserData()); // Refresh data when returning
       },
     );
   }
