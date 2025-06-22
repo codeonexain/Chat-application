@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'package:record/record.dart';
 import 'dart:io';
+import 'settings_page.dart';
 
 void main() async {
   // Ensure Flutter bindings are initialized
@@ -1358,7 +1359,11 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.settings, color: Colors.white),
-                  onPressed: () {},
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (context) => const SettingsPage()),
+                    );
+                  },
                   tooltip: 'Settings',
                 ),
                 IconButton(
