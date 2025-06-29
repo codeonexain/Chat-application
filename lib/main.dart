@@ -6,17 +6,17 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'package:record/record.dart';
 import 'dart:io';
-import 'settings_page.dart';
+import 'screens/settings_page.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 // Import separated screen files
 import 'screens/splash_screen.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
-import 'screens/chat_screens/chat_list_screen.dart';
+import 'screens/chat_list_screen.dart';
 
 
-import 'screens/chat_screens/new_chat_screen.dart';
+import 'screens/new_chat_screen.dart';
 import 'screens/profile_screen.dart';
 
 void main() async {

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'screens/profile_screen.dart'; // Import ProfilePage from the correct location
+import 'profile_screen.dart'; // Import ProfilePage from the correct location
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});

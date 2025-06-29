@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:io';
-import '../screens/chat_screens/chat_list_screen.dart';
-import '../screens/chat_screens/chat_detail_screen.dart';
-import '../screens/chat_screens/new_chat_screen.dart';
-import '../screens/profile_screen.dart';
-import '../settings_page.dart';
+import 'chat_list_screen.dart';
+import 'chat_detail_screen.dart';
+import 'new_chat_screen.dart';
+import 'profile_screen.dart';
+import 'settings_page.dart';
 import 'auth_screen.dart';
 
 class WhatsAppHomePage extends StatefulWidget {
