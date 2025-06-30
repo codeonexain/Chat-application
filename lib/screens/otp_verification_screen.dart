@@ -204,7 +204,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(25),
                         child: Image.asset(
-                          'assets/whatsapp.jpg',
+                          'assets/whatsapp.png',
                           width: 80,
                           height: 80,
                           fit: BoxFit.cover,

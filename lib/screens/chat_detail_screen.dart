@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:record/record.dart';
 import 'dart:io';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final String name;
@@ -21,18 +23,16 @@ class ChatDetailScreen extends StatefulWidget {
 }
 
 class _ChatDetailScreenState extends State<ChatDetailScreen> {
-  late List<Map<String, dynamic>> messages;
+  String get currentUserId => FirebaseAuth.instance.currentUser?.uid ?? '';
+  String get chatId {
+    final ids = [currentUserId, widget.receiverId]..sort();
+    return ids.join('_');
+  }
   final TextEditingController _controller = TextEditingController();
   final AudioRecorder _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   String? _recordedFilePath;
   final ScrollController _scrollController = ScrollController();
-
-  @override
-  void initState() {
-    super.initState();
-    messages = List<Map<String, dynamic>>.from(widget.messages);
-  }
 
   @override
   void dispose() {
@@ -42,14 +42,25 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     super.dispose();
   }
 
-  void _sendMessage() {
+  Future<void> _sendMessage() async {
     final text = _controller.text.trim();
     if (text.isNotEmpty) {
-      setState(() {
-        messages.add({'text': text, 'isMe': true});
-        _controller.clear();
-      });
-      
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final messageData = {
+        'text': text,
+        'senderId': currentUserId,
+        'timestamp': FieldValue.serverTimestamp(),
+        'type': 'text',
+        'readBy': [currentUserId],
+      };
+      // Ensure chat document exists and update lastMessage
+      await chatRef.set({
+        'participants': [currentUserId, widget.receiverId],
+        'lastMessage': messageData,
+      }, SetOptions(merge: true));
+      // Add message to messages subcollection
+      await chatRef.collection('messages').add(messageData);
+      _controller.clear();
       // Scroll to bottom after sending message
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollController.hasClients) {
@@ -62,6 +73,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       });
     }
   }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> get _messageStream =>
+      FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId)
+          .collection('messages')
+          .orderBy('timestamp', descending: false)
+          .snapshots();
 
   Future<void> _startRecording() async {
     if (await _audioRecorder.hasPermission()) {
@@ -88,9 +107,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _isRecording = false;
       });
       if (path != null) {
-        setState(() {
-          messages.add({'text': '[Voice message sent]', 'isMe': true, 'audioPath': path});
-        });
+        final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+        final messageData = {
+          'text': '[Voice message sent]',
+          'senderId': currentUserId,
+          'timestamp': FieldValue.serverTimestamp(),
+          'type': 'audio',
+          'audioPath': path,
+          'duration': '0:12',
+          'readBy': [currentUserId],
+        };
+        // Ensure chat document exists and update lastMessage
+        await chatRef.set({
+          'participants': [currentUserId, widget.receiverId],
+          'lastMessage': messageData,
+        }, SetOptions(merge: true));
+        // Add message to messages subcollection
+        await chatRef.collection('messages').add(messageData);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Voice message sent!'), backgroundColor: Colors.green),
@@ -185,131 +218,122 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 ),
               ),
               Expanded(
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final message = messages[index];
-                    final isMe = message['isMe'] ?? false;
-                    final text = message['text'] ?? '';
-                    final hasAudio = message.containsKey('audioPath');
-                    // Example: Today separator (replace with your logic)
-                    if (index == 5) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.grey[900]?.withOpacity(0.7),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Text(
-                              'Today',
-                              style: TextStyle(color: Colors.white, fontSize: 13),
-                            ),
-                          ),
-                        ),
-                      );
+                child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: _messageStream,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
                     }
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Row(
-                        mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Flexible(
-                            child: Container(
-                              margin: isMe
-                                  ? const EdgeInsets.only(left: 40)
-                                  : const EdgeInsets.only(right: 40),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: isMe
-                                    ? const Color(0xFF005CFF)
-                                    : const Color(0xFF232D36),
-                                borderRadius: BorderRadius.only(
-                                  topLeft: const Radius.circular(18),
-                                  topRight: const Radius.circular(18),
-                                  bottomLeft: Radius.circular(isMe ? 18 : 0),
-                                  bottomRight: Radius.circular(isMe ? 0 : 18),
-                                ),
-                              ),
-                              child: hasAudio
-                                  ? Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          decoration: BoxDecoration(
-                                            color: Colors.white.withOpacity(0.15),
-                                            borderRadius: BorderRadius.circular(12),
-                                          ),
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.play_arrow, color: Colors.white, size: 28),
-                                              const SizedBox(width: 8),
-                                              Text(
-                                                '0:12', // Placeholder duration
-                                                style: const TextStyle(color: Colors.white, fontSize: 15),
+                    final docs = snapshot.data?.docs ?? [];
+                    return ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                      itemCount: docs.length,
+                      itemBuilder: (context, index) {
+                        final message = docs[index].data();
+                        final isMe = message['senderId'] == currentUserId;
+                        final text = message['text'] ?? '';
+                        final type = message['type'] ?? 'text';
+                        final hasAudio = type == 'audio';
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Flexible(
+                                child: Container(
+                                  margin: isMe
+                                      ? const EdgeInsets.only(left: 40)
+                                      : const EdgeInsets.only(right: 40),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: isMe
+                                        ? const Color(0xFF005CFF)
+                                        : const Color(0xFF232D36),
+                                    borderRadius: BorderRadius.only(
+                                      topLeft: const Radius.circular(18),
+                                      topRight: const Radius.circular(18),
+                                      bottomLeft: Radius.circular(isMe ? 18 : 0),
+                                      bottomRight: Radius.circular(isMe ? 0 : 18),
+                                    ),
+                                  ),
+                                  child: hasAudio
+                                      ? Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              decoration: BoxDecoration(
+                                                color: Colors.white.withOpacity(0.15),
+                                                borderRadius: BorderRadius.circular(12),
                                               ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          _formatTime(DateTime.now()),
-                                          style: TextStyle(
-                                            color: Colors.white.withOpacity(0.7),
-                                            fontSize: 11,
-                                          ),
-                                        ),
-                                        if (isMe) ...[
-                                          const SizedBox(width: 2),
-                                          const Icon(Icons.done_all, size: 14, color: Colors.white70),
-                                        ],
-                                      ],
-                                    )
-                                  : Stack(
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.only(right: 60),
-                                          child: Text(
-                                            text,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 16,
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(Icons.play_arrow, color: Colors.white, size: 28),
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    message['duration'] ?? '0:12',
+                                                    style: const TextStyle(color: Colors.white, fontSize: 15),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          bottom: 0,
-                                          right: 0,
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                _formatTime(DateTime.now()),
-                                                style: TextStyle(
-                                                  color: Colors.white.withOpacity(0.7),
-                                                  fontSize: 11,
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              _formatTime((message['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now()),
+                                              style: TextStyle(
+                                                color: Colors.white.withOpacity(0.7),
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                            if (isMe) ...[
+                                              const SizedBox(width: 2),
+                                              const Icon(Icons.done_all, size: 14, color: Colors.white70),
+                                            ],
+                                          ],
+                                        )
+                                      : Stack(
+                                          children: [
+                                            Padding(
+                                              padding: const EdgeInsets.only(right: 60),
+                                              child: Text(
+                                                text,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 16,
                                                 ),
                                               ),
-                                              if (isMe) ...[
-                                                const SizedBox(width: 2),
-                                                const Icon(Icons.done_all, size: 14, color: Colors.white70),
-                                              ],
-                                            ],
-                                          ),
+                                            ),
+                                            Positioned(
+                                              bottom: 0,
+                                              right: 0,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    _formatTime((message['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now()),
+                                                    style: TextStyle(
+                                                      color: Colors.white.withOpacity(0.7),
+                                                      fontSize: 11,
+                                                    ),
+                                                  ),
+                                                  if (isMe) ...[
+                                                    const SizedBox(width: 2),
+                                                    const Icon(Icons.done_all, size: 14, color: Colors.white70),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
-                            ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        );
+                      },
                     );
                   },
                 ),

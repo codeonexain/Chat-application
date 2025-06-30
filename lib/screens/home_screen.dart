@@ -299,7 +299,7 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
                 const SizedBox(height: 16),
                 const CircleAvatar(
                   backgroundColor: Colors.green,
-                  backgroundImage: AssetImage('assets/whatsapp.jpg'),
+                  backgroundImage: AssetImage('assets/whatsapp.png'),
                 ),
                 const SizedBox(height: 24),
                 IconButton(
