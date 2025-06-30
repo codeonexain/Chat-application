@@ -141,7 +141,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(30),
                     child: Image.asset(
-                      'assets/whatsapp.jpg',
+                      'assets/whatsapp.png',
                       width: 100,
                       height: 100,
                       fit: BoxFit.cover,

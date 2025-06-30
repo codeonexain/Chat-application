@@ -61,7 +61,8 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
-       - assets/whatsapp.jpg
+       - assets/whatsapp.png
+       - assets/background.jpeg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

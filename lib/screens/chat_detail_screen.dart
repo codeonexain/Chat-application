@@ -115,229 +115,282 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0E21),
+      backgroundColor: Colors.black,
       appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        titleSpacing: 0,
         title: Row(
           children: [
             CircleAvatar(
-              backgroundImage: widget.avatar.isNotEmpty
-                  ? NetworkImage(widget.avatar)
-                  : null,
-              backgroundColor: Colors.grey[700],
-              child: widget.avatar.isEmpty
-                  ? const Icon(Icons.person, color: Colors.white)
-                  : null,
+              backgroundColor: Colors.blueGrey[800],
+              child: widget.avatar.isNotEmpty
+                  ? ClipOval(child: Image.network(widget.avatar, fit: BoxFit.cover, width: 36, height: 36))
+                  : Text(
+                      widget.name.isNotEmpty ? widget.name.trim().split(' ').map((e) => e[0]).take(2).join().toUpperCase() : '',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.name,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const Text(
-                    'Online',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+            const SizedBox(width: 8),
+            Text(
+              widget.name,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
               ),
             ),
           ],
         ),
-        backgroundColor: const Color(0xFF202C33),
-        elevation: 0,
         actions: [
           IconButton(
-            icon: const Icon(Icons.video_call, color: Colors.white70),
+            icon: const Icon(Icons.call, color: Colors.white),
             onPressed: () {},
           ),
           IconButton(
-            icon: const Icon(Icons.call, color: Colors.white70),
+            icon: const Icon(Icons.videocam, color: Colors.white),
             onPressed: () {},
           ),
           IconButton(
-            icon: const Icon(Icons.more_vert, color: Colors.white70),
-            onPressed: () {
-              showSearch(
-                context: context,
-                delegate: MessageSearchDelegate(messages),
-              );
-            },
+            icon: const Icon(Icons.more_vert, color: Colors.white),
+            onPressed: () {},
           ),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          // Messages list
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
-              itemBuilder: (context, index) {
-                final message = messages[index];
-                final isMe = message['isMe'] ?? false;
-                final text = message['text'] ?? '';
-                final hasAudio = message.containsKey('audioPath');
-                
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-                    children: [
-                      if (!isMe) ...[
-                        CircleAvatar(
-                          backgroundImage: widget.avatar.isNotEmpty
-                              ? NetworkImage(widget.avatar)
-                              : null,
-                          backgroundColor: Colors.grey[700],
-                          radius: 16,
-                          child: widget.avatar.isEmpty
-                              ? const Icon(Icons.person, color: Colors.white, size: 16)
-                              : null,
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: isMe ? const Color(0xFF00A884) : const Color(0xFF2A3942),
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (hasAudio) ...[
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.play_arrow, color: Colors.white),
-                                      onPressed: () => _playVoiceMessage(message['audioPath']),
-                                    ),
-                                    const Text(
-                                      'Voice message',
-                                      style: TextStyle(color: Colors.white),
-                                    ),
-                                  ],
-                                ),
-                              ] else ...[
-                                Text(
-                                  text,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 4),
-                              Text(
-                                _formatTime(DateTime.now()),
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.7),
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (isMe) ...[
-                        const SizedBox(width: 8),
-                        CircleAvatar(
-                          backgroundColor: Colors.grey[700],
-                          radius: 16,
-                          child: const Icon(Icons.person, color: Colors.white, size: 16),
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
+          Positioned.fill(
+            child: Image.asset(
+              'assets/background.jpeg',
+              fit: BoxFit.cover,
             ),
           ),
-          // Input area
-          Container(
-            padding: const EdgeInsets.all(16),
-            color: const Color(0xFF202C33),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.emoji_emotions, color: Colors.white70),
-                  onPressed: () {},
-                ),
-                Expanded(
+          Column(
+            children: [
+              // Example: Day/Date separator (replace with your logic)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Center(
                   child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF2A3942),
-                      borderRadius: BorderRadius.circular(25),
+                      color: Colors.grey[900]?.withOpacity(0.7),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _controller,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: const InputDecoration(
-                              hintText: 'Type a message',
-                              hintStyle: TextStyle(color: Colors.white54),
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    child: const Text(
+                      'Thursday',
+                      style: TextStyle(color: Colors.white, fontSize: 13),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    final message = messages[index];
+                    final isMe = message['isMe'] ?? false;
+                    final text = message['text'] ?? '';
+                    final hasAudio = message.containsKey('audioPath');
+                    // Example: Today separator (replace with your logic)
+                    if (index == 5) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.grey[900]?.withOpacity(0.7),
+                              borderRadius: BorderRadius.circular(12),
                             ),
-                            onSubmitted: (_) => _sendMessage(),
+                            child: const Text(
+                              'Today',
+                              style: TextStyle(color: Colors.white, fontSize: 13),
+                            ),
                           ),
                         ),
-                        if (_isRecording)
-                          GestureDetector(
-                            onTapUp: (_) => _stopRecording(),
-                            onTapCancel: () => _stopRecording(),
+                      );
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Flexible(
                             child: Container(
-                              padding: const EdgeInsets.all(12),
-                              child: const Icon(
-                                Icons.stop,
-                                color: Colors.red,
-                                size: 24,
+                              margin: isMe
+                                  ? const EdgeInsets.only(left: 40)
+                                  : const EdgeInsets.only(right: 40),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: isMe
+                                    ? const Color(0xFF005CFF)
+                                    : const Color(0xFF232D36),
+                                borderRadius: BorderRadius.only(
+                                  topLeft: const Radius.circular(18),
+                                  topRight: const Radius.circular(18),
+                                  bottomLeft: Radius.circular(isMe ? 18 : 0),
+                                  bottomRight: Radius.circular(isMe ? 0 : 18),
+                                ),
                               ),
-                            ),
-                          )
-                        else
-                          GestureDetector(
-                            onTapDown: (_) => _startRecording(),
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
-                              child: const Icon(
-                                Icons.mic,
-                                color: Colors.white70,
-                                size: 24,
-                              ),
+                              child: hasAudio
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withOpacity(0.15),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(Icons.play_arrow, color: Colors.white, size: 28),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                '0:12', // Placeholder duration
+                                                style: const TextStyle(color: Colors.white, fontSize: 15),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          _formatTime(DateTime.now()),
+                                          style: TextStyle(
+                                            color: Colors.white.withOpacity(0.7),
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                        if (isMe) ...[
+                                          const SizedBox(width: 2),
+                                          const Icon(Icons.done_all, size: 14, color: Colors.white70),
+                                        ],
+                                      ],
+                                    )
+                                  : Stack(
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 60),
+                                          child: Text(
+                                            text,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 16,
+                                            ),
+                                          ),
+                                        ),
+                                        Positioned(
+                                          bottom: 0,
+                                          right: 0,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                _formatTime(DateTime.now()),
+                                                style: TextStyle(
+                                                  color: Colors.white.withOpacity(0.7),
+                                                  fontSize: 11,
+                                                ),
+                                              ),
+                                              if (isMe) ...[
+                                                const SizedBox(width: 2),
+                                                const Icon(Icons.done_all, size: 14, color: Colors.white70),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                             ),
                           ),
-                      ],
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              // Input area
+              Container(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+                color: Colors.black,
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.emoji_emotions, color: Colors.white70),
+                      onPressed: () {},
                     ),
-                  ),
+                    SizedBox(width: 2),
+                    Expanded(
+                      flex: 12,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF232D36),
+                          borderRadius: BorderRadius.circular(25),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _controller,
+                                style: const TextStyle(color: Colors.white),
+                                minLines: 1,
+                                maxLines: 5,
+                                decoration: const InputDecoration(
+                                  hintText: 'Message',
+                                  hintStyle: TextStyle(color: Colors.white54),
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                ),
+                                onChanged: (_) => setState(() {}),
+                                onSubmitted: (_) => _sendMessage(),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.attach_file, color: Colors.white70, size: 22),
+                              onPressed: () {},
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              constraints: const BoxConstraints(),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.camera_alt, color: Colors.white70, size: 22),
+                              onPressed: () {},
+                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                              constraints: const BoxConstraints(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 2),
+                    Container(
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF005CFF),
+                        shape: BoxShape.circle,
+                      ),
+                      child: _controller.text.trim().isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.send, color: Colors.white),
+                              onPressed: _sendMessage,
+                            )
+                          : _isRecording
+                              ? IconButton(
+                                  icon: const Icon(Icons.stop, color: Colors.red),
+                                  onPressed: _stopRecording,
+                                )
+                              : IconButton(
+                                  icon: const Icon(Icons.mic, color: Colors.white),
+                                  onPressed: _startRecording,
+                                ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF00A884),
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    icon: const Icon(Icons.send, color: Colors.white),
-                    onPressed: _sendMessage,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
