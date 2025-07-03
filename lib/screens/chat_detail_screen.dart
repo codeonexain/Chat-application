@@ -33,12 +33,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   bool _isRecording = false;
   String? _recordedFilePath;
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<bool> _inputNotEmpty = ValueNotifier(false);
+
+  @override
+  void initState() {
+    super.initState();
+    _markMessagesAsRead();
+    _controller.addListener(() {
+      _inputNotEmpty.value = _controller.text.trim().isNotEmpty;
+    });
+  }
 
   @override
   void dispose() {
     _controller.dispose();
     _audioRecorder.dispose();
     _scrollController.dispose();
+    _inputNotEmpty.dispose();
     super.dispose();
   }
 
@@ -145,6 +156,23 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
+  Future<void> _markMessagesAsRead() async {
+    final query = await FirebaseFirestore.instance
+        .collection('chats')
+        .doc(chatId)
+        .collection('messages')
+        .where('senderId', isNotEqualTo: currentUserId)
+        .get();
+    for (final doc in query.docs) {
+      final readBy = List.from(doc['readBy'] ?? []);
+      if (!readBy.contains(currentUserId)) {
+        await doc.reference.update({
+          'readBy': FieldValue.arrayUnion([currentUserId])
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -222,7 +250,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   stream: _messageStream,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
+                      return const SizedBox.shrink();
                     }
                     final docs = snapshot.data?.docs ?? [];
                     return ListView.builder(
@@ -370,7 +398,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                   border: InputBorder.none,
                                   contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                 ),
-                                onChanged: (_) => setState(() {}),
                                 onSubmitted: (_) => _sendMessage(),
                               ),
                             ),
@@ -391,25 +418,30 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                       ),
                     ),
                     SizedBox(width: 2),
-                    Container(
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF005CFF),
-                        shape: BoxShape.circle,
-                      ),
-                      child: _controller.text.trim().isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.send, color: Colors.white),
-                              onPressed: _sendMessage,
-                            )
-                          : _isRecording
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _inputNotEmpty,
+                      builder: (context, inputNotEmpty, child) {
+                        return Container(
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF005CFF),
+                            shape: BoxShape.circle,
+                          ),
+                          child: inputNotEmpty
                               ? IconButton(
-                                  icon: const Icon(Icons.stop, color: Colors.red),
-                                  onPressed: _stopRecording,
+                                  icon: const Icon(Icons.send, color: Colors.white),
+                                  onPressed: _sendMessage,
                                 )
-                              : IconButton(
-                                  icon: const Icon(Icons.mic, color: Colors.white),
-                                  onPressed: _startRecording,
-                                ),
+                              : _isRecording
+                                  ? IconButton(
+                                      icon: const Icon(Icons.stop, color: Colors.red),
+                                      onPressed: _stopRecording,
+                                    )
+                                  : IconButton(
+                                      icon: const Icon(Icons.mic, color: Colors.white),
+                                      onPressed: _startRecording,
+                                    ),
+                        );
+                      },
                     ),
                   ],
                 ),

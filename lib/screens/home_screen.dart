@@ -172,7 +172,7 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
     if (_selectedIndex == 0) { // Chats
       return AppBar(
         title: const Text('WhatsApp', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
-        backgroundColor: const Color(0xFF202C33),
+        backgroundColor: Colors.black,
         elevation: 0,
         automaticallyImplyLeading: false, // No back button
         actions: [
@@ -217,7 +217,7 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
     // App bar for other tabs can be defined here
     return AppBar(
       title: Text(_pages[_selectedIndex].runtimeType.toString().replaceAll('Page', '')),
-      backgroundColor: const Color(0xFF202C33),
+      backgroundColor: Colors.black,
       elevation: 0,
     );
   }
@@ -260,6 +260,7 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
         },
         indicatorColor: const Color(0xFF00A884),
         selectedIndex: _selectedIndex,
+        backgroundColor: Colors.black,
         destinations: const <Widget>[
           NavigationDestination(
             selectedIcon: Icon(Icons.chat_bubble),

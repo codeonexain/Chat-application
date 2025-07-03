@@ -38,54 +38,57 @@ class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final currentUser = FirebaseAuth.instance.currentUser;
-    return Column(
-      children: [
-        // Search bar
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: TextField(
-            onChanged: (value) => setState(() => _searchQuery = value.trim()),
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              hintText: 'Ask Meta AI or Search',
-              hintStyle: const TextStyle(color: Colors.white54),
-              prefixIcon: const Icon(Icons.search, color: Colors.white54),
-              filled: true,
-              fillColor: const Color(0xFF232D36),
-              contentPadding: const EdgeInsets.symmetric(vertical: 0),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(30),
-                borderSide: BorderSide.none,
+    return Container(
+      color: Colors.black,
+      child: Column(
+        children: [
+          // Search bar
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: TextField(
+              onChanged: (value) => setState(() => _searchQuery = value.trim()),
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'Ask Meta AI or Search',
+                hintStyle: const TextStyle(color: Colors.white54),
+                prefixIcon: const Icon(Icons.search, color: Colors.white54),
+                filled: true,
+                fillColor: const Color(0xFF232D36),
+                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(30),
+                  borderSide: BorderSide.none,
+                ),
               ),
             ),
           ),
-        ),
-        // Tabs
-        TabBar(
-          controller: _tabController,
-          indicatorColor: const Color(0xFF25D366),
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white54,
-          tabs: const [
-            Tab(text: 'All'),
-            Tab(text: 'Unread'),
-            Tab(text: 'Groups'),
-          ],
-        ),
-        Expanded(
-          child: TabBarView(
+          // Tabs
+          TabBar(
             controller: _tabController,
-            children: [
-              // All Chats
-              _buildChatList(context, currentUser, filter: 'all'),
-              // Unread Chats
-              _buildChatList(context, currentUser, filter: 'unread'),
-              // Groups
-              _buildChatList(context, currentUser, filter: 'groups'),
+            indicatorColor: const Color(0xFF25D366),
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white54,
+            tabs: const [
+              Tab(text: 'All'),
+              Tab(text: 'Unread'),
+              Tab(text: 'Groups'),
             ],
           ),
-        ),
-      ],
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                // All Chats
+                _buildChatList(context, currentUser, filter: 'all'),
+                // Unread Chats
+                _buildChatList(context, currentUser, filter: 'unread'),
+                // Groups
+                _buildChatList(context, currentUser, filter: 'groups'),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
