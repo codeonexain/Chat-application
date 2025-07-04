@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'otp_verification_screen.dart';
 import 'home_screen.dart';
+import 'package:flutter/services.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -14,6 +15,9 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
   late TabController _tabController;
   bool _isLoading = false;
+
+  // Add this state for Remember Me
+  bool _rememberMe = false;
 
   @override
   void initState() {
@@ -54,6 +58,15 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        systemNavigationBarColor: Color(0xFF075E54),
+        systemNavigationBarIconBrightness: Brightness.light,
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+      ),
+    );
+    final isSignUp = _tabController.index == 1;
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
@@ -110,7 +123,9 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Sign in to continue your conversations',
+                      isSignUp
+                        ? 'Sign up to continue your conversations'
+                        : 'Sign in to continue your conversations',
                       style: TextStyle(
                         color: Colors.white.withOpacity(0.9),
                         fontSize: 16,
@@ -190,8 +205,9 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
 
   Widget _buildLoginTab() {
     return Padding(
-      padding: const EdgeInsets.all(24.0),
+      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 12.0),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Email Field
           _buildTextField(
@@ -201,8 +217,7 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
             errorText: _loginEmailError,
             keyboardType: TextInputType.emailAddress,
           ),
-          const SizedBox(height: 20),
-
+          const SizedBox(height: 16),
           // Password Field
           _buildTextField(
             controller: _loginPasswordController,
@@ -217,226 +232,261 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
               });
             },
           ),
-          const SizedBox(height: 16),
-
-          // Forgot Password
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () async {
-                // Dismiss keyboard
-                FocusScope.of(context).unfocus();
-                
-                // Show dialog to enter email
-                final TextEditingController resetEmailController = TextEditingController(text: _loginEmailController.text);
-                String? errorText;
-                await showDialog(
-                  context: context,
-                  builder: (context) {
-                    return AlertDialog(
-                      title: const Text('Reset Password'),
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('Enter your email to receive a password reset link.'),
-                          const SizedBox(height: 16),
-                          TextField(
-                            controller: resetEmailController,
-                            keyboardType: TextInputType.emailAddress,
-                            decoration: InputDecoration(
-                              labelText: 'Email',
-                              errorText: errorText,
-                            ),
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          child: const Text('Cancel'),
-                        ),
-                        ElevatedButton(
-                          onPressed: () async {
-                            final email = resetEmailController.text.trim();
-                            if (email.isEmpty || !email.contains('@')) {
-                              errorText = 'Please enter a valid email';
-                              // Rebuild dialog with error
-                              (context as Element).markNeedsBuild();
-                              return;
-                            }
-                            try {
-                              await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-                              if (context.mounted) {
-                                Navigator.of(context).pop();
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Password reset email sent! Check your inbox.'),
-                                    backgroundColor: Colors.green,
-                                  ),
-                                );
-                              }
-                            } on FirebaseAuthException catch (e) {
-                              errorText = e.message ?? 'Failed to send reset email.';
-                              (context as Element).markNeedsBuild();
-                            } catch (e) {
-                              errorText = 'Failed to send reset email.';
-                              (context as Element).markNeedsBuild();
-                            }
-                          },
-                          child: const Text('Send'),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
-              child: const Text(
-                'Forgot Password?',
-                style: TextStyle(
-                  color: Color(0xFF25D366),
-                  fontWeight: FontWeight.w500,
+          const SizedBox(height: 10),
+          // Remember Me and Forgot Password Row
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2.0, vertical: 2.0),
+            child: Row(
+              children: [
+                Row(
+                  children: [
+                    Checkbox(
+                      value: _rememberMe,
+                      onChanged: (value) {
+                        setState(() {
+                          _rememberMe = value ?? false;
+                        });
+                      },
+                      activeColor: Color(0xFF25D366),
+                    ),
+                    const SizedBox(width: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Remember Me', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                    ),
+                  ],
                 ),
-              ),
+                const Spacer(),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: TextButton(
+                    onPressed: () async {
+                      // Dismiss keyboard
+                      FocusScope.of(context).unfocus();
+                      
+                      // Show dialog to enter email
+                      final TextEditingController resetEmailController = TextEditingController(text: _loginEmailController.text);
+                      String? errorText;
+                      await showDialog(
+                        context: context,
+                        builder: (context) {
+                          return AlertDialog(
+                            title: const Text('Reset Password'),
+                            content: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('Enter your email to receive a password reset link.'),
+                                const SizedBox(height: 16),
+                                TextField(
+                                  controller: resetEmailController,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: InputDecoration(
+                                    labelText: 'Email',
+                                    errorText: errorText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Cancel'),
+                              ),
+                              ElevatedButton(
+                                onPressed: () async {
+                                  final email = resetEmailController.text.trim();
+                                  if (email.isEmpty || !email.contains('@')) {
+                                    errorText = 'Please enter a valid email';
+                                    // Rebuild dialog with error
+                                    (context as Element).markNeedsBuild();
+                                    return;
+                                  }
+                                  try {
+                                    await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+                                    if (context.mounted) {
+                                      Navigator.of(context).pop();
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Password reset email sent! Check your inbox.'),
+                                          backgroundColor: Colors.green,
+                                        ),
+                                      );
+                                    }
+                                  } on FirebaseAuthException catch (e) {
+                                    errorText = e.message ?? 'Failed to send reset email.';
+                                    (context as Element).markNeedsBuild();
+                                  } catch (e) {
+                                    errorText = 'Failed to send reset email.';
+                                    (context as Element).markNeedsBuild();
+                                  }
+                                },
+                                child: const Text('Send'),
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                    },
+                    child: const Text(
+                      'Forgot Password?',
+                      style: TextStyle(
+                        color: Color(0xFF25D366),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 24),
-
+          const SizedBox(height: 16),
           // Login Button
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
-              onPressed: _isLoading ? null : () async {
-                // Dismiss keyboard
-                FocusScope.of(context).unfocus();
-                
-                final email = _loginEmailController.text.trim();
-                final password = _loginPasswordController.text;
-
-                String? emailError;
-                String? passwordError;
-
-                if (email.isEmpty || !email.contains('@')) {
-                  emailError = 'Please enter a valid email';
-                }
-
-                if (password.isEmpty) {
-                  passwordError = 'Please enter your password';
-                }
-
-                setState(() {
-                  _loginEmailError = emailError;
-                  _loginPasswordError = passwordError;
-                });
-
-                if (emailError != null || passwordError != null) {
-                  return;
-                }
-
-                setState(() => _isLoading = true);
-                
-                try {
-                  // Sign in with Firebase Auth
-                  final UserCredential userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-                    email: email,
-                    password: password,
-                  );
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2.0, vertical: 2.0),
+            child: SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                onPressed: _isLoading ? null : () async {
+                  // Dismiss keyboard
+                  FocusScope.of(context).unfocus();
                   
-                  // Update last seen timestamp in Firestore
-                  await FirebaseFirestore.instance
-                      .collection('users')
-                      .doc(userCredential.user!.uid)
-                      .update({
-                    'lastSeen': FieldValue.serverTimestamp(),
+                  final email = _loginEmailController.text.trim();
+                  final password = _loginPasswordController.text;
+
+                  String? emailError;
+                  String? passwordError;
+
+                  if (email.isEmpty || !email.contains('@')) {
+                    emailError = 'Please enter a valid email';
+                  }
+
+                  if (password.isEmpty) {
+                    passwordError = 'Please enter your password';
+                  }
+
+                  setState(() {
+                    _loginEmailError = emailError;
+                    _loginPasswordError = passwordError;
                   });
+
+                  if (emailError != null || passwordError != null) {
+                    return;
+                  }
+
+                  setState(() => _isLoading = true);
                   
-                  if (mounted) {
+                  try {
+                    // Sign in with Firebase Auth
+                    final UserCredential userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
+                      email: email,
+                      password: password,
+                    );
+                    
+                    // Update last seen timestamp in Firestore
+                    await FirebaseFirestore.instance
+                        .collection('users')
+                        .doc(userCredential.user!.uid)
+                        .update({
+                      'lastSeen': FieldValue.serverTimestamp(),
+                    });
+                    
+                    if (mounted) {
+                      setState(() => _isLoading = false);
+                      
+                      // Check if email is verified
+                      if (userCredential.user!.emailVerified) {
+                        Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(
+                            builder: (context) => WhatsAppHomePage(
+                              displayName: userCredential.user!.displayName ?? 'User',
+                            ),
+                          ),
+                        );
+                      } else {
+                        // Show email verification required message
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Please verify your email before signing in. Check your inbox for the verification link.'),
+                            backgroundColor: Colors.orange,
+                            duration: Duration(seconds: 5),
+                          ),
+                        );
+                      }
+                    }
+                  } on FirebaseAuthException catch (e) {
                     setState(() => _isLoading = false);
                     
-                    // Check if email is verified
-                    if (userCredential.user!.emailVerified) {
-                      Navigator.of(context).pushReplacement(
-                        MaterialPageRoute(
-                          builder: (context) => WhatsAppHomePage(
-                            displayName: userCredential.user!.displayName ?? 'User',
+                    // Show generic error for wrong email or password
+                    if (e.code == 'user-not-found' || e.code == 'wrong-password' || e.code == 'invalid-email') {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Invalid email or password'),
+                            backgroundColor: Colors.red,
+                            duration: Duration(seconds: 5),
                           ),
-                        ),
-                      );
+                        );
+                      }
                     } else {
-                      // Show email verification required message
+                      String errorMessage = 'An error occurred. Please try again.';
+                      if (e.code == 'user-disabled') {
+                        errorMessage = 'This account has been disabled.';
+                      } else if (e.code == 'too-many-requests') {
+                        errorMessage = 'Too many failed attempts. Please try again later.';
+                      }
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(errorMessage),
+                            backgroundColor: Colors.red,
+                            duration: const Duration(seconds: 5),
+                          ),
+                        );
+                      }
+                    }
+                  } catch (e) {
+                    setState(() => _isLoading = false);
+                    
+                    if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Please verify your email before signing in. Check your inbox for the verification link.'),
-                          backgroundColor: Colors.orange,
-                          duration: Duration(seconds: 5),
+                        SnackBar(
+                          content: Text('An unexpected error occurred: $e'),
+                          backgroundColor: Colors.red,
+                          duration: const Duration(seconds: 5),
                         ),
                       );
                     }
                   }
-                } on FirebaseAuthException catch (e) {
-                  setState(() => _isLoading = false);
-                  
-                  String errorMessage = 'An error occurred. Please try again.';
-                  
-                  if (e.code == 'user-not-found') {
-                    errorMessage = 'No user found for that email address.';
-                  } else if (e.code == 'wrong-password') {
-                    errorMessage = 'Wrong password provided.';
-                  } else if (e.code == 'invalid-email') {
-                    errorMessage = 'Please enter a valid email address.';
-                  } else if (e.code == 'user-disabled') {
-                    errorMessage = 'This account has been disabled.';
-                  } else if (e.code == 'too-many-requests') {
-                    errorMessage = 'Too many failed attempts. Please try again later.';
-                  }
-                  
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('$errorMessage\nError: ${e.code}'),
-                        backgroundColor: Colors.red,
-                        duration: const Duration(seconds: 5),
-                      ),
-                    );
-                  }
-                } catch (e) {
-                  setState(() => _isLoading = false);
-                  
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('An unexpected error occurred: $e'),
-                        backgroundColor: Colors.red,
-                        duration: const Duration(seconds: 5),
-                      ),
-                    );
-                  }
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF25D366),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF25D366),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  elevation: 0,
                 ),
-                elevation: 0,
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Login',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
               ),
-              child: _isLoading
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    )
-                  : const Text(
-                      'Login',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
             ),
           ),
         ],
