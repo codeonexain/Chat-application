@@ -8,6 +8,7 @@ import 'new_chat_screen.dart';
 import 'profile_screen.dart';
 import 'settings_page.dart';
 import 'auth_screen.dart';
+import 'package:flutter/services.dart';
 
 class WhatsAppHomePage extends StatefulWidget {
   final String? displayName;
@@ -159,6 +160,14 @@ class _WhatsAppHomePageState extends State<WhatsAppHomePage> {
 
   @override
   Widget build(BuildContext context) {
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        systemNavigationBarColor: Colors.black,
+        systemNavigationBarIconBrightness: Brightness.light,
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+      ),
+    );
     final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     
     if (isMobile) {
