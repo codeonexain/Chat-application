@@ -39,6 +39,7 @@ dependencies:
   cloud_firestore: ^5.6.0
   record: ^6.0.0
   emoji_picker_flutter: ^1.6.3
+  just_audio: ^0.9.36
 
 dev_dependencies:
   flutter_test:

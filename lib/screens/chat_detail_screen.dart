@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:just_audio/just_audio.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final String name;
@@ -37,6 +38,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<bool> _inputNotEmpty = ValueNotifier(false);
   bool _showEmojiPicker = false;
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _currentlyPlayingPath;
+  bool _isPlaying = false;
 
   @override
   void initState() {
@@ -53,6 +57,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     _audioRecorder.dispose();
     _scrollController.dispose();
     _inputNotEmpty.dispose();
+    _audioPlayer.dispose();
     super.dispose();
   }
 
@@ -121,41 +126,70 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         _isRecording = false;
       });
       if (path != null) {
-        final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
-        final messageData = {
-          'text': '[Voice message sent]',
-          'senderId': currentUserId,
-          'timestamp': FieldValue.serverTimestamp(),
-          'type': 'audio',
-          'audioPath': path,
-          'duration': '0:12',
-          'readBy': [currentUserId],
-        };
-        // Ensure chat document exists and update lastMessage
-        await chatRef.set({
-          'participants': [currentUserId, widget.receiverId],
-          'lastMessage': messageData,
-        }, SetOptions(merge: true));
-        // Add message to messages subcollection
-        await chatRef.collection('messages').add(messageData);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Voice message sent!'), backgroundColor: Colors.green),
-          );
+        // Get duration using just_audio
+        final player = AudioPlayer();
+        try {
+          await player.setFilePath(path);
+          final duration = player.duration ?? Duration.zero;
+          String formattedDuration = _formatDuration(duration);
+          final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+          final messageData = {
+            'text': '[Voice message sent]',
+            'senderId': currentUserId,
+            'timestamp': FieldValue.serverTimestamp(),
+            'type': 'audio',
+            'audioPath': path,
+            'duration': formattedDuration,
+            'readBy': [currentUserId],
+          };
+          // Ensure chat document exists and update lastMessage
+          await chatRef.set({
+            'participants': [currentUserId, widget.receiverId],
+            'lastMessage': messageData,
+          }, SetOptions(merge: true));
+          // Add message to messages subcollection
+          await chatRef.collection('messages').add(messageData);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Voice message sent!'), backgroundColor: Colors.green),
+            );
+          }
+        } finally {
+          await player.dispose();
         }
       }
     }
   }
 
   void _playVoiceMessage(String audioPath) async {
-    // For demo: open the file with the default player (not in-app playback)
-    // In production, use an audio player package for in-app playback
-    if (await File(audioPath).exists()) {
-      // You can use just_audio or audioplayers for in-app playback
-      // For now, just show a snackbar
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Audio file saved at: $audioPath')),
-      );
+    if (_currentlyPlayingPath == audioPath && _isPlaying) {
+      await _audioPlayer.pause();
+      setState(() {
+        _isPlaying = false;
+      });
+      return;
+    }
+    try {
+      await _audioPlayer.setFilePath(audioPath);
+      await _audioPlayer.play();
+      setState(() {
+        _currentlyPlayingPath = audioPath;
+        _isPlaying = true;
+      });
+      _audioPlayer.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed) {
+          setState(() {
+            _isPlaying = false;
+            _currentlyPlayingPath = null;
+          });
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to play audio: $e')),
+        );
+      }
     }
   }
 
@@ -308,10 +342,10 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                             mainAxisSize: MainAxisSize.min,
                                             crossAxisAlignment: CrossAxisAlignment.center,
                                             children: [
-                                              // Play button
+                                              // Play/Pause button
                                               GestureDetector(
                                                 onTap: () {
-                                                  // TODO: Implement audio playback
+                                                  _playVoiceMessage(message['audioPath'] ?? '');
                                                 },
                                                 child: Container(
                                                   decoration: BoxDecoration(
@@ -319,7 +353,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                                     shape: BoxShape.circle,
                                                   ),
                                                   padding: const EdgeInsets.all(6),
-                                                  child: Icon(Icons.play_arrow, color: Color(0xFF005CFF), size: 24),
+                                                  child: (_currentlyPlayingPath == message['audioPath'] && _isPlaying)
+                                                      ? Icon(Icons.pause, color: Color(0xFF005CFF), size: 24)
+                                                      : Icon(Icons.play_arrow, color: Color(0xFF005CFF), size: 24),
                                                 ),
                                               ),
                                               const SizedBox(width: 8),
@@ -420,6 +456,9 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 ),
               ],
             ),
+            // Add a SizedBox to reserve space for the emoji picker when visible
+            if (_showEmojiPicker)
+              const SizedBox(height: 300),
             // Input area and emoji picker overlay
             Positioned(
               left: 0,
@@ -567,6 +606,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String _formatTime(DateTime time) {
     // Format time as HH:mm (24-hour)
     return "${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}";
+  }
+
+  String _formatDuration(Duration duration) {
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds % 60;
+    return '${minutes}:${seconds.toString().padLeft(2, '0')}';
   }
 }
 
