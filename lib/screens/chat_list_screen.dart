@@ -58,7 +58,7 @@ class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProvid
               onChanged: (value) => setState(() => _searchQuery = value.trim()),
               style: const TextStyle(color: Colors.white),
               decoration: InputDecoration(
-                hintText: 'Ask Meta AI or Search',
+                hintText: 'Search',
                 hintStyle: const TextStyle(color: Colors.white54),
                 prefixIcon: const Icon(Icons.search, color: Colors.white54),
                 filled: true,

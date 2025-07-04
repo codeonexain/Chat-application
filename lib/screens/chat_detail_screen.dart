@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
+import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final String name;
@@ -35,6 +36,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
   String? _recordedFilePath;
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<bool> _inputNotEmpty = ValueNotifier(false);
+  bool _showEmojiPicker = false;
 
   @override
   void initState() {
@@ -270,7 +272,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                       });
                       return ListView.builder(
                         controller: _scrollController,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 80),
                         itemCount: docs.length,
                         itemBuilder: (context, index) {
                           final message = docs[index].data();
@@ -304,32 +306,67 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                     child: hasAudio
                                         ? Row(
                                             mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment: CrossAxisAlignment.center,
                                             children: [
-                                              Container(
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white.withOpacity(0.15),
-                                                  borderRadius: BorderRadius.circular(12),
-                                                ),
-                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Icon(Icons.play_arrow, color: Colors.white, size: 28),
-                                                    const SizedBox(width: 8),
-                                                    Text(
-                                                      message['duration'] ?? '0:12',
-                                                      style: const TextStyle(color: Colors.white, fontSize: 15),
-                                                    ),
-                                                  ],
+                                              // Play button
+                                              GestureDetector(
+                                                onTap: () {
+                                                  // TODO: Implement audio playback
+                                                },
+                                                child: Container(
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  padding: const EdgeInsets.all(6),
+                                                  child: Icon(Icons.play_arrow, color: Color(0xFF005CFF), size: 24),
                                                 ),
                                               ),
                                               const SizedBox(width: 8),
-                                              Text(
-                                                _formatTime((message['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now()),
-                                                style: TextStyle(
-                                                  color: Colors.white.withOpacity(0.7),
-                                                  fontSize: 11,
+                                              // Waveform (placeholder)
+                                              Container(
+                                                width: 80,
+                                                height: 28,
+                                                alignment: Alignment.center,
+                                                child: CustomPaint(
+                                                  size: const Size(80, 28),
+                                                  painter: _WaveformPainter(),
                                                 ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              // Duration
+                                              Text(
+                                                message['duration'] ?? '0:12',
+                                                style: const TextStyle(color: Colors.white, fontSize: 15),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              // Time and avatar
+                                              Column(
+                                                crossAxisAlignment: CrossAxisAlignment.end,
+                                                children: [
+                                                  Text(
+                                                    _formatTime((message['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now()),
+                                                    style: TextStyle(
+                                                      color: Colors.white.withOpacity(0.7),
+                                                      fontSize: 11,
+                                                    ),
+                                                  ),
+                                                  if (!isMe)
+                                                    Padding(
+                                                      padding: const EdgeInsets.only(top: 2.0),
+                                                      child: CircleAvatar(
+                                                        radius: 10,
+                                                        backgroundImage: widget.avatar.isNotEmpty ? NetworkImage(widget.avatar) : null,
+                                                        backgroundColor: Colors.blueGrey[800],
+                                                        child: widget.avatar.isEmpty
+                                                            ? Text(
+                                                                widget.name.isNotEmpty ? widget.name.trim().split(' ').map((e) => e[0]).take(2).join().toUpperCase() : '',
+                                                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 10),
+                                                              )
+                                                            : null,
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
                                               if (isMe) ...[
                                                 const SizedBox(width: 2),
@@ -381,87 +418,145 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                     },
                   ),
                 ),
-                // Input area
-                Container(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-                  color: Colors.black,
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.emoji_emotions, color: Colors.white70),
-                        onPressed: () {},
-                      ),
-                      SizedBox(width: 2),
-                      Expanded(
-                        flex: 12,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF232D36),
-                            borderRadius: BorderRadius.circular(25),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _controller,
-                                  style: const TextStyle(color: Colors.white),
-                                  minLines: 1,
-                                  maxLines: 5,
-                                  decoration: const InputDecoration(
-                                    hintText: 'Message',
-                                    hintStyle: TextStyle(color: Colors.white54),
-                                    border: InputBorder.none,
-                                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              ],
+            ),
+            // Input area and emoji picker overlay
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+                    color: Colors.black,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.emoji_emotions, color: Colors.white70),
+                          onPressed: () {
+                            FocusScope.of(context).unfocus();
+                            setState(() {
+                              _showEmojiPicker = !_showEmojiPicker;
+                            });
+                          },
+                        ),
+                        SizedBox(width: 2),
+                        Expanded(
+                          flex: 12,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF232D36),
+                              borderRadius: BorderRadius.circular(25),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _controller,
+                                    style: const TextStyle(color: Colors.white),
+                                    minLines: 1,
+                                    maxLines: 5,
+                                    decoration: const InputDecoration(
+                                      hintText: 'Message',
+                                      hintStyle: TextStyle(color: Colors.white54),
+                                      border: InputBorder.none,
+                                      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                    ),
+                                    onSubmitted: (_) => _sendMessage(),
+                                    onTap: () {
+                                      if (_showEmojiPicker) {
+                                        setState(() {
+                                          _showEmojiPicker = false;
+                                        });
+                                      }
+                                    },
                                   ),
-                                  onSubmitted: (_) => _sendMessage(),
                                 ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.attach_file, color: Colors.white70, size: 22),
-                                onPressed: () {},
-                                padding: const EdgeInsets.symmetric(horizontal: 2),
-                                constraints: const BoxConstraints(),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.camera_alt, color: Colors.white70, size: 22),
-                                onPressed: () {},
-                                padding: const EdgeInsets.symmetric(horizontal: 2),
-                                constraints: const BoxConstraints(),
-                              ),
-                            ],
+                                IconButton(
+                                  icon: const Icon(Icons.attach_file, color: Colors.white70, size: 22),
+                                  onPressed: () {},
+                                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                                  constraints: const BoxConstraints(),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.camera_alt, color: Colors.white70, size: 22),
+                                  onPressed: () {},
+                                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                                  constraints: const BoxConstraints(),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      SizedBox(width: 2),
-                      ValueListenableBuilder<bool>(
-                        valueListenable: _inputNotEmpty,
-                        builder: (context, inputNotEmpty, child) {
-                          return Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF005CFF),
-                              shape: BoxShape.circle,
-                            ),
-                            child: inputNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.send, color: Colors.white),
-                                    onPressed: _sendMessage,
-                                  )
-                                : _isRecording
-                                    ? IconButton(
-                                        icon: const Icon(Icons.stop, color: Colors.red),
-                                        onPressed: _stopRecording,
-                                      )
-                                    : IconButton(
-                                        icon: const Icon(Icons.mic, color: Colors.white),
-                                        onPressed: _startRecording,
-                                      ),
+                        SizedBox(width: 2),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: _inputNotEmpty,
+                          builder: (context, inputNotEmpty, child) {
+                            return Container(
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF005CFF),
+                                shape: BoxShape.circle,
+                              ),
+                              child: inputNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.send, color: Colors.white),
+                                      onPressed: _sendMessage,
+                                    )
+                                  : _isRecording
+                                      ? IconButton(
+                                          icon: const Icon(Icons.stop, color: Colors.red),
+                                          onPressed: _stopRecording,
+                                        )
+                                      : IconButton(
+                                          icon: const Icon(Icons.mic, color: Colors.white),
+                                          onPressed: _startRecording,
+                                        ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Emoji picker overlay
+                  if (_showEmojiPicker)
+                    SizedBox(
+                      height: 300,
+                      child: EmojiPicker(
+                        onEmojiSelected: (category, emoji) {
+                          _controller.text += emoji.emoji;
+                          _controller.selection = TextSelection.fromPosition(
+                            TextPosition(offset: _controller.text.length),
                           );
                         },
+                        config: const Config(
+                          columns: 7,
+                          emojiSizeMax: 32,
+                          verticalSpacing: 0,
+                          horizontalSpacing: 0,
+                          gridPadding: EdgeInsets.zero,
+                          initCategory: Category.SMILEYS,
+                          bgColor: Color(0xFF232D36),
+                          indicatorColor: Color(0xFF25D366),
+                          iconColor: Colors.white54,
+                          iconColorSelected: Color(0xFF25D366),
+                          backspaceColor: Colors.white54,
+                          skinToneDialogBgColor: Colors.white,
+                          skinToneIndicatorColor: Colors.grey,
+                          enableSkinTones: true,
+                          recentTabBehavior: RecentTabBehavior.RECENT,
+                          recentsLimit: 28,
+                          noRecents: Text('No Recents', style: TextStyle(fontSize: 20, color: Colors.white54)),
+                          loadingIndicator: SizedBox.shrink(),
+                          tabIndicatorAnimDuration: kTabScrollDuration,
+                          categoryIcons: CategoryIcons(),
+                          buttonMode: ButtonMode.MATERIAL,
+                        ),
                       ),
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -563,4 +658,72 @@ class MessageSearchDelegate extends SearchDelegate<String> {
       },
     );
   }
+}
+
+// Add this at the end of the file for testing
+class EmojiTestScreen extends StatelessWidget {
+  const EmojiTestScreen({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Emoji Picker Test')),
+      body: Center(
+        child: SizedBox(
+          height: 350,
+          child: EmojiPicker(
+            onEmojiSelected: (category, emoji) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Selected: ${emoji.emoji}')),
+              );
+            },
+            config: const Config(
+              columns: 7,
+              emojiSizeMax: 32,
+              verticalSpacing: 0,
+              horizontalSpacing: 0,
+              gridPadding: EdgeInsets.zero,
+              initCategory: Category.SMILEYS,
+              bgColor: Color(0xFF232D36),
+              indicatorColor: Color(0xFF25D366),
+              iconColor: Colors.white54,
+              iconColorSelected: Color(0xFF25D366),
+              backspaceColor: Colors.white54,
+              skinToneDialogBgColor: Colors.white,
+              skinToneIndicatorColor: Colors.grey,
+              enableSkinTones: true,
+              recentTabBehavior: RecentTabBehavior.RECENT,
+              recentsLimit: 28,
+              noRecents: Text('No Recents', style: TextStyle(fontSize: 20, color: Colors.white54)),
+              loadingIndicator: SizedBox.shrink(),
+              tabIndicatorAnimDuration: kTabScrollDuration,
+              categoryIcons: CategoryIcons(),
+              buttonMode: ButtonMode.MATERIAL,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Simple waveform painter for placeholder
+class _WaveformPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withOpacity(0.7)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    final heights = [10.0, 18.0, 14.0, 22.0, 12.0, 20.0, 16.0, 22.0, 10.0, 18.0, 14.0, 22.0];
+    final barWidth = size.width / heights.length;
+    for (int i = 0; i < heights.length; i++) {
+      final x = i * barWidth + barWidth / 2;
+      final y1 = size.height / 2 - heights[i] / 2;
+      final y2 = size.height / 2 + heights[i] / 2;
+      canvas.drawLine(Offset(x, y1), Offset(x, y2), paint);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 } 
