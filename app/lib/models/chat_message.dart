@@ -1,5 +1,3 @@
-enum MessageStatus { sending, sent, read }
-
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -7,7 +5,9 @@ class ChatMessage {
     required this.senderId,
     required this.body,
     required this.sentAt,
-    this.status = MessageStatus.sent,
+    this.seq = 0,
+    this.clientMessageId,
+    this.mine = false,
   });
 
   final String id;
@@ -15,26 +15,22 @@ class ChatMessage {
   final String senderId;
   final String body;
   final DateTime sentAt;
-  final MessageStatus status;
+  final int seq;
+  final String? clientMessageId;
+  final bool mine;
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'conversationId': conversationId,
-        'senderId': senderId,
-        'body': body,
-        'sentAt': sentAt.toIso8601String(),
-        'status': status.name,
-      };
-
-  factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
-        id: json['id'] as String,
-        conversationId: json['conversationId'] as String,
-        senderId: json['senderId'] as String,
-        body: json['body'] as String,
-        sentAt: DateTime.parse(json['sentAt'] as String),
-        status: MessageStatus.values.firstWhere(
-          (s) => s.name == json['status'],
-          orElse: () => MessageStatus.sent,
-        ),
-      );
+  factory ChatMessage.fromJson(Map<String, dynamic> json, {String? myUserId}) {
+    final sender = json['sender_id'] as String? ?? '';
+    return ChatMessage(
+      id: json['id'] as String,
+      conversationId: json['conversation_id'] as String,
+      senderId: sender,
+      body: json['body'] as String? ?? '',
+      sentAt: DateTime.tryParse(json['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      seq: (json['seq'] as num?)?.toInt() ?? 0,
+      clientMessageId: json['client_message_id'] as String?,
+      mine: myUserId != null && sender == myUserId,
+    );
+  }
 }

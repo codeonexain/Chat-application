@@ -92,7 +92,7 @@ func TestMetaAndOpenAPI(t *testing.T) {
 	}
 	var meta map[string]string
 	_ = json.Unmarshal(rr.Body.Bytes(), &meta)
-	if meta["phase"] != "1" {
+	if meta["phase"] != "2" {
 		t.Fatalf("phase %q", meta["phase"])
 	}
 

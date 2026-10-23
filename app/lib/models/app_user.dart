@@ -4,14 +4,14 @@ class AppUser {
     required this.name,
     required this.email,
     this.bio = '',
-    this.avatarSeed,
+    this.status = 'active',
   });
 
   final String id;
   final String name;
   final String email;
   final String bio;
-  final String? avatarSeed;
+  final String status;
 
   String get initials {
     final parts = name.trim().split(RegExp(r'\s+'));
@@ -20,33 +20,31 @@ class AppUser {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
-  AppUser copyWith({
-    String? name,
-    String? bio,
-    String? avatarSeed,
-  }) {
+  AppUser copyWith({String? name, String? bio}) {
     return AppUser(
       id: id,
       name: name ?? this.name,
       email: email,
       bio: bio ?? this.bio,
-      avatarSeed: avatarSeed ?? this.avatarSeed,
+      status: status,
     );
   }
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'name': name,
+        'display_name': name,
         'email': email,
         'bio': bio,
-        'avatarSeed': avatarSeed,
+        'status': status,
       };
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
         id: json['id'] as String,
-        name: json['name'] as String,
-        email: json['email'] as String,
-        bio: (json['bio'] as String?) ?? '',
-        avatarSeed: json['avatarSeed'] as String?,
+        name: (json['display_name'] as String?) ??
+            (json['name'] as String?) ??
+            '',
+        email: json['email'] as String? ?? '',
+        bio: (json['bio'] as String?) ?? (json['about'] as String?) ?? '',
+        status: (json['status'] as String?) ?? 'active',
       );
 }

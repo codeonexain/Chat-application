@@ -29,7 +29,7 @@ func handleMeta(version, env string) http.HandlerFunc {
 			"service": "relay-api",
 			"version": version,
 			"env":     env,
-			"phase":   "1",
+			"phase":   "2",
 		})
 	}
 }

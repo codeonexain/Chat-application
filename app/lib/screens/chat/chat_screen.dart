@@ -51,9 +51,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthController>();
     final chat = context.watch<ChatController>();
-    final me = auth.user!;
     final initials = widget.conversation.title
         .trim()
         .split(RegExp(r'\s+'))
@@ -83,20 +81,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.conversation.title,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          Text(
-                            widget.conversation.subtitle.isEmpty
-                                ? 'Direct message'
-                                : widget.conversation.subtitle,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+                      child: Text(
+                        widget.conversation.title,
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
                   ],
@@ -112,7 +99,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   final message = chat.activeMessages[index];
                   return MessageBubble(
                     message: message,
-                    mine: message.senderId == me.id,
+                    mine: message.mine,
                   );
                 },
               ),
@@ -150,17 +137,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               maxLines: 4,
                               textInputAction: TextInputAction.send,
                               onSubmitted: (_) => _send(),
-                              onTap: () {
-                                if (_showEmoji) {
-                                  setState(() => _showEmoji = false);
-                                }
-                              },
                               decoration: const InputDecoration(
                                 hintText: 'Write a message',
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 12,
-                                ),
                               ),
                             ),
                           ),

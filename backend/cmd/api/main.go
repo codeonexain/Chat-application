@@ -21,6 +21,8 @@ import (
 	"github.com/relay/chat/internal/platform/queue"
 	"github.com/relay/chat/internal/platform/ratelimit"
 	redisx "github.com/relay/chat/internal/platform/redis"
+	"github.com/relay/chat/internal/platform/wsticket"
+	"github.com/relay/chat/internal/realtime"
 	"github.com/relay/chat/internal/repository"
 	"github.com/relay/chat/internal/service"
 )
@@ -41,39 +43,29 @@ func main() {
 	defer db.Close()
 
 	var rdb *redis.Client
-	if cfg.RequireRedis {
-		rdb, err = redisx.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
-		if err != nil {
+	rdb, err = redisx.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	if err != nil {
+		if cfg.RequireRedis {
 			logger.Error("redis connect failed", "err", err)
 			os.Exit(1)
 		}
-		defer rdb.Close()
+		logger.Warn("redis unavailable (optional)", "err", err)
+		rdb = nil
 	} else {
-		rdb, err = redisx.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
-		if err != nil {
-			logger.Warn("redis unavailable (optional)", "err", err)
-			rdb = nil
-		} else {
-			defer rdb.Close()
-		}
+		defer rdb.Close()
 	}
 
 	var bus *queue.Bus
-	if cfg.RequireNATS {
-		bus, err = queue.Connect(cfg.NATSURL)
-		if err != nil {
+	bus, err = queue.Connect(cfg.NATSURL)
+	if err != nil {
+		if cfg.RequireNATS {
 			logger.Error("nats connect failed", "err", err)
 			os.Exit(1)
 		}
-		defer bus.Close()
+		logger.Warn("nats unavailable (optional)", "err", err)
+		bus = nil
 	} else {
-		bus, err = queue.Connect(cfg.NATSURL)
-		if err != nil {
-			logger.Warn("nats unavailable (optional)", "err", err)
-			bus = nil
-		} else {
-			defer bus.Close()
-		}
+		defer bus.Close()
 	}
 
 	reg := health.NewRegistry(cfg.ReadinessTimeout)
@@ -99,6 +91,14 @@ func main() {
 		reg.Register("minio", func(c context.Context) error { return pingMinio(c, cfg) })
 	}
 
+	hub := realtime.NewHub()
+	go hub.Run()
+	var presence *realtime.PresenceStore
+	if rdb != nil {
+		presence = realtime.NewPresenceStore(rdb)
+	}
+	tickets := wsticket.New(2 * time.Minute)
+
 	users := repository.NewUserRepo(db)
 	devices := repository.NewDeviceRepo(db)
 	refresh := repository.NewRefreshRepo(db)
@@ -106,6 +106,7 @@ func main() {
 	privacy := repository.NewPrivacyRepo(db)
 	blocks := repository.NewBlockRepo(db)
 	erasure := repository.NewErasureRepo(db)
+	chatRepo := repository.NewChatRepo(db)
 
 	authSvc := service.NewAuthService(users, devices, refresh, profiles, privacy, erasure, service.AuthConfig{
 		JWTSecret:     cfg.JWTSecret,
@@ -114,6 +115,7 @@ func main() {
 		DeletionGrace: cfg.AccountDeletionGrace,
 	})
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
+	chatSvc := service.NewChatService(chatRepo, users, blocks, hub, presence)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -126,6 +128,10 @@ func main() {
 		OpenAPIPath: openAPI,
 		Auth:        authSvc,
 		Account:     accountSvc,
+		Chat:        chatSvc,
+		Hub:         hub,
+		Presence:    presence,
+		Tickets:     tickets,
 	})
 
 	server := &http.Server{
@@ -138,7 +144,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("api listening", "addr", cfg.HTTPAddr, "env", cfg.AppEnv, "phase", 1)
+		logger.Info("api listening", "addr", cfg.HTTPAddr, "env", cfg.AppEnv, "phase", 2)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("listen failed", "err", err)
 			os.Exit(1)

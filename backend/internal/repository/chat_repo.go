@@ -1,0 +1,337 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/relay/chat/internal/domain"
+)
+
+type ChatRepo struct {
+	db *pgxpool.Pool
+}
+
+func NewChatRepo(db *pgxpool.Pool) *ChatRepo {
+	return &ChatRepo{db: db}
+}
+
+func (r *ChatRepo) FindDirect(ctx context.Context, userA, userB string) (string, error) {
+	a, b := orderUsers(userA, userB)
+	var id string
+	err := r.db.QueryRow(ctx, `
+		SELECT conversation_id FROM direct_pairs WHERE user_a = $1 AND user_b = $2
+	`, a, b).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
+}
+
+func (r *ChatRepo) CreateDirect(ctx context.Context, convID, creatorID, peerID string) error {
+	a, b := orderUsers(creatorID, peerID)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	now := time.Now().UTC()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO conversations (id, type, title, next_seq, created_by, created_at, updated_at)
+		VALUES ($1, 'direct', '', 0, $2, $3, $3)
+	`, convID, creatorID, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO conversation_members (conversation_id, user_id, role, joined_at)
+		VALUES ($1, $2, 'member', $4), ($1, $3, 'member', $4)
+	`, convID, creatorID, peerID, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO direct_pairs (user_a, user_b, conversation_id) VALUES ($1, $2, $3)
+	`, a, b, convID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *ChatRepo) IsMember(ctx context.Context, conversationID, userID string) (bool, error) {
+	var ok bool
+	err := r.db.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM conversation_members
+			WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL
+		)
+	`, conversationID, userID).Scan(&ok)
+	return ok, err
+}
+
+func (r *ChatRepo) MemberIDs(ctx context.Context, conversationID string) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT user_id FROM conversation_members
+		WHERE conversation_id = $1 AND left_at IS NULL
+	`, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0, 2)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (r *ChatRepo) ListForUser(ctx context.Context, userID string) ([]domain.Conversation, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT c.id, c.type, c.title, c.created_at, c.updated_at,
+			COALESCE((
+				SELECT m.body FROM messages m
+				WHERE m.conversation_id = c.id
+				ORDER BY m.seq DESC NULLS LAST LIMIT 1
+			), ''),
+			COALESCE((
+				SELECT m.seq FROM messages m
+				WHERE m.conversation_id = c.id
+				ORDER BY m.seq DESC NULLS LAST LIMIT 1
+			), 0),
+			COALESCE((
+				SELECT COUNT(*) FROM messages m
+				JOIN conversation_members me ON me.conversation_id = c.id AND me.user_id = $1
+				WHERE m.conversation_id = c.id AND m.seq > me.last_read_seq AND m.sender_id <> $1
+			), 0),
+			COALESCE((
+				SELECT u.id::text FROM conversation_members cm
+				JOIN users u ON u.id = cm.user_id
+				WHERE cm.conversation_id = c.id AND cm.user_id <> $1 AND cm.left_at IS NULL
+				LIMIT 1
+			), ''),
+			COALESCE((
+				SELECT u.display_name FROM conversation_members cm
+				JOIN users u ON u.id = cm.user_id
+				WHERE cm.conversation_id = c.id AND cm.user_id <> $1 AND cm.left_at IS NULL
+				LIMIT 1
+			), c.title)
+		FROM conversations c
+		JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $1 AND cm.left_at IS NULL
+		WHERE c.type = 'direct'
+		ORDER BY c.updated_at DESC
+		LIMIT 100
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.Conversation, 0)
+	for rows.Next() {
+		var c domain.Conversation
+		var typ string
+		if err := rows.Scan(&c.ID, &typ, &c.Title, &c.CreatedAt, &c.UpdatedAt,
+			&c.LastMessage, &c.LastSeq, &c.UnreadCount, &c.PeerUserID, &c.PeerName); err != nil {
+			return nil, err
+		}
+		c.Type = domain.ConversationType(typ)
+		if c.Title == "" {
+			c.Title = c.PeerName
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.Message, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var seq int64
+	if err := tx.QueryRow(ctx, `
+		UPDATE conversations
+		SET next_seq = next_seq + 1, updated_at = NOW()
+		WHERE id = $1
+		RETURNING next_seq
+	`, m.ConversationID).Scan(&seq); err != nil {
+		return domain.Message{}, err
+	}
+	m.Seq = seq
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now().UTC()
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO messages (
+			id, conversation_id, sender_id, sender_device_id, client_message_id,
+			seq, body, reply_to_id, created_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+	`, m.ID, m.ConversationID, m.SenderID, m.SenderDeviceID, m.ClientMessageID,
+		m.Seq, m.Body, m.ReplyToID, m.CreatedAt)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Message{}, err
+	}
+	return m, nil
+}
+
+func (r *ChatRepo) ByClientID(ctx context.Context, deviceID, clientMessageID string) (domain.Message, error) {
+	return r.scanMessage(ctx, `
+		SELECT id, conversation_id, sender_id, sender_device_id, client_message_id, seq, body,
+		       reply_to_id, edited_at, deleted_for_everyone_at, created_at
+		FROM messages
+		WHERE sender_device_id = $1 AND client_message_id = $2
+	`, deviceID, clientMessageID)
+}
+
+func (r *ChatRepo) ByID(ctx context.Context, id string) (domain.Message, error) {
+	return r.scanMessage(ctx, `
+		SELECT id, conversation_id, sender_id, sender_device_id, client_message_id, seq, body,
+		       reply_to_id, edited_at, deleted_for_everyone_at, created_at
+		FROM messages WHERE id = $1
+	`, id)
+}
+
+func (r *ChatRepo) ListMessages(ctx context.Context, conversationID string, afterSeq int64, limit int) ([]domain.Message, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT id, conversation_id, sender_id, sender_device_id, client_message_id, seq, body,
+		       reply_to_id, edited_at, deleted_for_everyone_at, created_at
+		FROM messages
+		WHERE conversation_id = $1 AND seq > $2
+		ORDER BY seq ASC
+		LIMIT $3
+	`, conversationID, afterSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMessages(rows)
+}
+
+func (r *ChatRepo) EditMessage(ctx context.Context, id, senderID, body string) (domain.Message, error) {
+	now := time.Now().UTC()
+	tag, err := r.db.Exec(ctx, `
+		UPDATE messages SET body = $3, edited_at = $4
+		WHERE id = $1 AND sender_id = $2 AND deleted_for_everyone_at IS NULL
+	`, id, senderID, body, now)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.Message{}, ErrNotFound
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *ChatRepo) DeleteForEveryone(ctx context.Context, id, senderID string, window time.Duration) (domain.Message, error) {
+	now := time.Now().UTC()
+	tag, err := r.db.Exec(ctx, `
+		UPDATE messages
+		SET body = '', deleted_for_everyone_at = $3, deleted_body_placeholder = 'This message was deleted'
+		WHERE id = $1 AND sender_id = $2
+		  AND deleted_for_everyone_at IS NULL
+		  AND created_at >= $4
+	`, id, senderID, now, now.Add(-window))
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.Message{}, ErrNotFound
+	}
+	return r.ByID(ctx, id)
+}
+
+func (r *ChatRepo) UpsertDelivery(ctx context.Context, messageID, recipientID string, state domain.DeliveryState) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO message_delivery (message_id, recipient_user_id, state, updated_at)
+		VALUES ($1, $2, $3, NOW())
+		ON CONFLICT (message_id, recipient_user_id) DO UPDATE
+		SET state = CASE
+			WHEN message_delivery.state = 'read' THEN 'read'
+			WHEN message_delivery.state = 'delivered' AND EXCLUDED.state = 'sent' THEN 'delivered'
+			ELSE EXCLUDED.state
+		END,
+		updated_at = NOW()
+	`, messageID, recipientID, state)
+	return err
+}
+
+func (r *ChatRepo) MarkRead(ctx context.Context, conversationID, userID string, seq int64) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE conversation_members
+		SET last_read_seq = GREATEST(last_read_seq, $3)
+		WHERE conversation_id = $1 AND user_id = $2
+	`, conversationID, userID, seq)
+	return err
+}
+
+func (r *ChatRepo) AddReaction(ctx context.Context, messageID, userID, emoji string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO message_reactions (message_id, user_id, emoji, created_at)
+		VALUES ($1,$2,$3,NOW())
+		ON CONFLICT DO NOTHING
+	`, messageID, userID, emoji)
+	return err
+}
+
+func (r *ChatRepo) RemoveReaction(ctx context.Context, messageID, userID, emoji string) error {
+	_, err := r.db.Exec(ctx, `
+		DELETE FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3
+	`, messageID, userID, emoji)
+	return err
+}
+
+func (r *ChatRepo) AddContact(ctx context.Context, userID, contactUserID string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO contacts (user_id, contact_user_id, created_at)
+		VALUES ($1,$2,NOW())
+		ON CONFLICT DO NOTHING
+	`, userID, contactUserID)
+	return err
+}
+
+func (r *ChatRepo) scanMessage(ctx context.Context, q string, args ...any) (domain.Message, error) {
+	var m domain.Message
+	err := r.db.QueryRow(ctx, q, args...).Scan(
+		&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
+		&m.ReplyToID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Message{}, ErrNotFound
+	}
+	return m, err
+}
+
+func scanMessages(rows pgx.Rows) ([]domain.Message, error) {
+	out := make([]domain.Message, 0)
+	for rows.Next() {
+		var m domain.Message
+		if err := rows.Scan(
+			&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
+			&m.ReplyToID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func orderUsers(a, b string) (string, string) {
+	if a < b {
+		return a, b
+	}
+	return b, a
+}

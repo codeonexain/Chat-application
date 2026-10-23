@@ -1,10 +1,10 @@
-import 'dart:convert';
+import 'dart:io' show Platform;
 
-import 'package:crypto/crypto.dart';
-import 'package:uuid/uuid.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/app_user.dart';
-import 'local_store.dart';
+import 'api_client.dart';
+import 'session_store.dart';
 
 class AuthException implements Exception {
   AuthException(this.message);
@@ -15,19 +15,39 @@ class AuthException implements Exception {
 }
 
 class AuthService {
-  AuthService(this._store);
+  AuthService(this._api, this._session);
 
-  final LocalStore _store;
-  static const _sessionKey = 'relay.session_user_id';
-  static const _usersKey = 'relay.users';
-  static const _uuid = Uuid();
+  final ApiClient _api;
+  final SessionStore _session;
 
   AppUser? currentUser;
+  String? accessToken;
+  String? refreshToken;
+  String? deviceId;
 
   Future<void> bootstrap() async {
-    final sessionId = _store.readString(_sessionKey);
-    if (sessionId == null) return;
-    currentUser = _findUserById(sessionId);
+    accessToken = _session.accessToken;
+    refreshToken = _session.refreshToken;
+    final userJson = _session.user;
+    final deviceJson = _session.device;
+    if (accessToken == null || userJson == null) {
+      currentUser = null;
+      return;
+    }
+    currentUser = AppUser.fromJson(userJson);
+    deviceId = deviceJson?['id'] as String?;
+    try {
+      final profile = await _api.get('/v1/me/profile');
+      currentUser = currentUser!.copyWith(
+        name: profile['display_name'] as String? ?? currentUser!.name,
+        bio: profile['about'] as String? ?? currentUser!.bio,
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 && refreshToken != null) {
+        final ok = await tryRefresh();
+        if (!ok) await signOut();
+      }
+    }
   }
 
   Future<AppUser> signUp({
@@ -35,122 +55,134 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    final normalized = email.trim().toLowerCase();
-    _validateCredentials(name: name, email: normalized, password: password);
-
-    final users = _loadUsers();
-    if (users.any((u) => (u['email'] as String) == normalized)) {
-      throw AuthException('An account with that email already exists.');
+    try {
+      final res = await _api.post('/v1/auth/signup', {
+        'name': name.trim(),
+        'email': email.trim().toLowerCase(),
+        'password': password,
+        ..._devicePayload(),
+      });
+      return _applySession(res);
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
     }
-
-    final user = AppUser(
-      id: _uuid.v4(),
-      name: name.trim(),
-      email: normalized,
-      bio: 'New on Relay',
-      avatarSeed: name.trim(),
-    );
-
-    users.add({
-      ...user.toJson(),
-      'passwordHash': _hash(password),
-    });
-    await _store.writeJsonList(_usersKey, users);
-    await _store.writeString(_sessionKey, user.id);
-    currentUser = user;
-    return user;
   }
 
   Future<AppUser> signIn({
     required String email,
     required String password,
   }) async {
-    final normalized = email.trim().toLowerCase();
-    if (normalized.isEmpty || password.isEmpty) {
-      throw AuthException('Email and password are required.');
+    try {
+      final res = await _api.post('/v1/auth/signin', {
+        'email': email.trim().toLowerCase(),
+        'password': password,
+        ..._devicePayload(),
+      });
+      return _applySession(res);
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
     }
+  }
 
-    final users = _loadUsers();
-    Map<String, dynamic>? match;
-    for (final user in users) {
-      if (user['email'] == normalized) {
-        match = user;
-        break;
-      }
+  Future<bool> tryRefresh() async {
+    final rt = refreshToken ?? _session.refreshToken;
+    if (rt == null) return false;
+    try {
+      final res = await _api.post('/v1/auth/token/refresh', {
+        'refresh_token': rt,
+      });
+      await _applySession(res);
+      return true;
+    } catch (_) {
+      return false;
     }
-
-    if (match == null || match['passwordHash'] != _hash(password)) {
-      throw AuthException('Invalid email or password.');
-    }
-
-    final user = AppUser.fromJson(match);
-    await _store.writeString(_sessionKey, user.id);
-    currentUser = user;
-    return user;
   }
 
   Future<void> signOut() async {
-    await _store.remove(_sessionKey);
+    try {
+      if (accessToken != null) {
+        await _api.post('/v1/auth/logout');
+      }
+    } catch (_) {}
+    accessToken = null;
+    refreshToken = null;
+    deviceId = null;
     currentUser = null;
+    await _session.clear();
   }
 
   Future<AppUser> updateProfile({String? name, String? bio}) async {
-    final user = currentUser;
-    if (user == null) throw AuthException('Not signed in.');
+    try {
+      final res = await _api.patch('/v1/me/profile', {
+        'display_name': name ?? currentUser?.name ?? '',
+        'about': bio ?? currentUser?.bio ?? '',
+      });
+      currentUser = currentUser?.copyWith(
+        name: res['display_name'] as String?,
+        bio: res['about'] as String?,
+      );
+      if (currentUser != null) {
+        await _session.save(
+          accessToken: accessToken!,
+          refreshToken: refreshToken!,
+          user: currentUser!.toJson(),
+          device: _session.device ?? {},
+        );
+      }
+      return currentUser!;
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
+    }
+  }
 
-    final updated = user.copyWith(
-      name: name?.trim().isEmpty == true ? user.name : name?.trim(),
-      bio: bio,
+  Future<Map<String, dynamic>> getPrivacy() => _api.get('/v1/me/privacy');
+
+  Future<Map<String, dynamic>> updatePrivacy(Map<String, dynamic> body) =>
+      _api.patch('/v1/me/privacy', body);
+
+  Future<List<dynamic>> listDevices() async {
+    final res = await _api.get('/v1/devices');
+    return (res['devices'] as List<dynamic>?) ?? [];
+  }
+
+  Future<void> deleteAccount() async {
+    await _api.delete('/v1/account');
+    await signOut();
+  }
+
+  Future<AppUser> _applySession(Map<String, dynamic> res) async {
+    final tokens = res['tokens'] as Map<String, dynamic>;
+    final user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
+    final device = res['device'] as Map<String, dynamic>;
+    accessToken = tokens['access_token'] as String;
+    refreshToken = tokens['refresh_token'] as String;
+    deviceId = device['id'] as String?;
+    currentUser = user;
+    await _session.save(
+      accessToken: accessToken!,
+      refreshToken: refreshToken!,
+      user: user.toJson(),
+      device: device,
     );
-
-    final users = _loadUsers();
-    final index = users.indexWhere((u) => u['id'] == user.id);
-    if (index >= 0) {
-      users[index] = {
-        ...users[index],
-        ...updated.toJson(),
-      };
-      await _store.writeJsonList(_usersKey, users);
-    }
-
-    currentUser = updated;
-    return updated;
+    return user;
   }
 
-  List<AppUser> directory({String? excludingId}) {
-    return _loadUsers()
-        .map(AppUser.fromJson)
-        .where((u) => u.id != excludingId)
-        .toList();
+  Map<String, String> _devicePayload() {
+    var platform = 'unknown';
+    if (!kIsWeb) {
+      try {
+        if (Platform.isAndroid) platform = 'android';
+        if (Platform.isIOS) platform = 'ios';
+        if (Platform.isWindows) platform = 'windows';
+        if (Platform.isMacOS) platform = 'macos';
+      } catch (_) {}
+    } else {
+      platform = 'web';
+    }
+    return {
+      'platform': platform,
+      'device_name': 'Relay $platform',
+      'app_version': '1.0.0',
+    };
   }
-
-  AppUser? userById(String id) => _findUserById(id);
-
-  List<Map<String, dynamic>> _loadUsers() => _store.readJsonList(_usersKey);
-
-  AppUser? _findUserById(String id) {
-    for (final user in _loadUsers()) {
-      if (user['id'] == id) return AppUser.fromJson(user);
-    }
-    return null;
-  }
-
-  void _validateCredentials({
-    required String name,
-    required String email,
-    required String password,
-  }) {
-    if (name.trim().length < 2) {
-      throw AuthException('Name must be at least 2 characters.');
-    }
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      throw AuthException('Enter a valid email address.');
-    }
-    if (password.length < 6) {
-      throw AuthException('Password must be at least 6 characters.');
-    }
-  }
-
-  String _hash(String password) =>
-      sha256.convert(utf8.encode('relay::$password')).toString();
 }

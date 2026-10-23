@@ -72,16 +72,3 @@ type Block struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-type Conversation struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-type Message struct {
-	ID             string    `json:"id"`
-	ConversationID string    `json:"conversation_id"`
-	SenderID       string    `json:"sender_id"`
-	Body           string    `json:"body"`
-	CreatedAt      time.Time `json:"created_at"`
-}

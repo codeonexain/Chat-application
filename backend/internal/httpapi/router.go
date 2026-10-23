@@ -8,10 +8,12 @@ import (
 	"github.com/relay/chat/internal/config"
 	"github.com/relay/chat/internal/platform/health"
 	"github.com/relay/chat/internal/platform/ratelimit"
+	"github.com/relay/chat/internal/platform/wsticket"
+	"github.com/relay/chat/internal/realtime"
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.2.0"
+const APIVersion = "0.3.0"
 
 type Dependencies struct {
 	Config      config.Config
@@ -21,6 +23,10 @@ type Dependencies struct {
 	OpenAPIPath string
 	Auth        *service.AuthService
 	Account     *service.AccountService
+	Chat        *service.ChatService
+	Hub         *realtime.Hub
+	Presence    *realtime.PresenceStore
+	Tickets     *wsticket.Store
 }
 
 func NewRouter(deps Dependencies) http.Handler {
@@ -36,6 +42,10 @@ func NewRouter(deps Dependencies) http.Handler {
 	r.Get("/openapi.yaml", handleOpenAPI(deps.OpenAPIPath))
 	r.Get("/docs", handleSwaggerUI())
 	r.Get("/swagger", handleSwaggerUI())
+
+	if deps.Tickets != nil && deps.Hub != nil && deps.Chat != nil {
+		r.Get("/v1/ws", handleWebSocket(deps.Tickets, deps.Hub, deps.Presence, deps.Chat, deps.Config.WSAllowOrigin, deps.Logger))
+	}
 
 	if deps.Auth != nil && deps.Account != nil {
 		r.Route("/v1", func(r chi.Router) {
@@ -60,6 +70,23 @@ func NewRouter(deps Dependencies) http.Handler {
 				r.Get("/blocks", handleListBlocks(deps.Account))
 				r.Post("/blocks", handleBlock(deps.Account))
 				r.Delete("/blocks/{userId}", handleUnblock(deps.Account))
+
+				if deps.Chat != nil {
+					r.Post("/contacts/discover", handleDiscover(deps.Chat))
+					r.Get("/conversations", handleListConversations(deps.Chat))
+					r.Post("/conversations/direct", handleCreateDirect(deps.Chat))
+					r.Get("/conversations/{id}/messages", handleListMessages(deps.Chat))
+					r.Post("/conversations/{id}/messages", handleSendMessage(deps.Chat))
+					r.Post("/conversations/{id}/read", handleRead(deps.Chat))
+					r.Patch("/messages/{messageId}", handleEditMessage(deps.Chat))
+					r.Delete("/messages/{messageId}", handleDeleteMessage(deps.Chat))
+					r.Post("/messages/{messageId}/delivered", handleDelivered(deps.Chat))
+					r.Post("/messages/{messageId}/reactions", handleReact(deps.Chat))
+					r.Post("/sync", handleSync(deps.Chat))
+					if deps.Tickets != nil {
+						r.Post("/ws/ticket", handleIssueWSTicket(deps.Tickets))
+					}
+				}
 			})
 		})
 	}

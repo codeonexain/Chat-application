@@ -1,20 +1,48 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../state/auth_controller.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../auth/auth_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
-  Future<void> _signOut(BuildContext context) async {
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  Map<String, dynamic>? _privacy;
+  List<dynamic> _devices = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final auth = context.read<AuthController>().service;
+    try {
+      final privacy = await auth.getPrivacy();
+      final devices = await auth.listDevices();
+      if (!mounted) return;
+      setState(() {
+        _privacy = privacy;
+        _devices = devices;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _signOut() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
-        content: const Text('You can sign back in anytime on this device.'),
+        content: const Text('You can sign back in anytime.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -27,14 +55,20 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
-
-    if (confirmed != true || !context.mounted) return;
+    if (confirmed != true || !mounted) return;
     await context.read<AuthController>().signOut();
-    if (!context.mounted) return;
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const AuthScreen()),
       (_) => false,
     );
+  }
+
+  Future<void> _toggleReceipts(bool value) async {
+    final auth = context.read<AuthController>().service;
+    final next = {...?_privacy, 'read_receipts_enabled': value};
+    final updated = await auth.updatePrivacy(next);
+    setState(() => _privacy = updated);
   }
 
   @override
@@ -59,27 +93,50 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               _Panel(
                 children: [
-                  _Row(
-                    icon: Icons.person_outline,
-                    title: 'Signed in as',
-                    subtitle: user?.email ?? '—',
+                  ListTile(
+                    leading: const Icon(Icons.cloud_outlined),
+                    title: const Text('API'),
+                    subtitle: Text(AppConfig.apiBase),
                   ),
                   const Divider(height: 1),
-                  _Row(
-                    icon: Icons.storage_outlined,
-                    title: 'Storage',
-                    subtitle: 'Local only — no cloud sync',
-                  ),
-                  const Divider(height: 1),
-                  _Row(
-                    icon: Icons.shield_outlined,
-                    title: 'Auth',
-                    subtitle: 'Email + password on this device',
+                  ListTile(
+                    leading: const Icon(Icons.person_outline),
+                    title: const Text('Signed in as'),
+                    subtitle: Text(user?.email ?? '—'),
                   ),
                 ],
+              ),
+              const SizedBox(height: 16),
+              Text('Privacy', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              _Panel(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Read receipts'),
+                    value: _privacy?['read_receipts_enabled'] as bool? ?? true,
+                    onChanged: _privacy == null ? null : _toggleReceipts,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('Devices', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              _Panel(
+                children: _devices.isEmpty
+                    ? const [ListTile(title: Text('Loading devices…'))]
+                    : _devices.map((d) {
+                        final m = d as Map<String, dynamic>;
+                        return ListTile(
+                          leading: const Icon(Icons.devices_outlined),
+                          title: Text(m['device_name'] as String? ?? 'Device'),
+                          subtitle: Text(
+                            '${m['platform'] ?? ''} · ${m['status'] ?? ''}',
+                          ),
+                        );
+                      }).toList(),
               ),
               const SizedBox(height: 20),
               FilledButton.tonal(
@@ -92,7 +149,7 @@ class SettingsScreen extends StatelessWidget {
                     side: const BorderSide(color: AppColors.line),
                   ),
                 ),
-                onPressed: () => _signOut(context),
+                onPressed: _signOut,
                 child: const Text('Sign out'),
               ),
             ],
@@ -105,7 +162,6 @@ class SettingsScreen extends StatelessWidget {
 
 class _Panel extends StatelessWidget {
   const _Panel({required this.children});
-
   final List<Widget> children;
 
   @override
@@ -117,27 +173,6 @@ class _Panel extends StatelessWidget {
         border: Border.all(color: AppColors.line),
       ),
       child: Column(children: children),
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  const _Row({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(icon, color: AppColors.inkSoft),
-      title: Text(title),
-      subtitle: Text(subtitle),
     );
   }
 }

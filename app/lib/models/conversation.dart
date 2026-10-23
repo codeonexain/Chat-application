@@ -1,66 +1,58 @@
 class Conversation {
   const Conversation({
     required this.id,
-    required this.participantIds,
     required this.title,
-    this.subtitle = '',
+    this.peerUserId = '',
     this.lastMessage = '',
-    this.updatedAt,
+    this.lastSeq = 0,
     this.unreadCount = 0,
+    this.updatedAt,
     this.accentHue = 200,
   });
 
   final String id;
-  final List<String> participantIds;
   final String title;
-  final String subtitle;
+  final String peerUserId;
   final String lastMessage;
-  final DateTime? updatedAt;
+  final int lastSeq;
   final int unreadCount;
+  final DateTime? updatedAt;
   final double accentHue;
 
   Conversation copyWith({
     String? lastMessage,
-    DateTime? updatedAt,
+    int? lastSeq,
     int? unreadCount,
-    String? title,
-    String? subtitle,
+    DateTime? updatedAt,
   }) {
     return Conversation(
       id: id,
-      participantIds: participantIds,
-      title: title ?? this.title,
-      subtitle: subtitle ?? this.subtitle,
+      title: title,
+      peerUserId: peerUserId,
       lastMessage: lastMessage ?? this.lastMessage,
-      updatedAt: updatedAt ?? this.updatedAt,
+      lastSeq: lastSeq ?? this.lastSeq,
       unreadCount: unreadCount ?? this.unreadCount,
+      updatedAt: updatedAt ?? this.updatedAt,
       accentHue: accentHue,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'participantIds': participantIds,
-        'title': title,
-        'subtitle': subtitle,
-        'lastMessage': lastMessage,
-        'updatedAt': updatedAt?.toIso8601String(),
-        'unreadCount': unreadCount,
-        'accentHue': accentHue,
-      };
-
-  factory Conversation.fromJson(Map<String, dynamic> json) => Conversation(
-        id: json['id'] as String,
-        participantIds: (json['participantIds'] as List<dynamic>)
-            .map((e) => e as String)
-            .toList(),
-        title: json['title'] as String,
-        subtitle: (json['subtitle'] as String?) ?? '',
-        lastMessage: (json['lastMessage'] as String?) ?? '',
-        updatedAt: json['updatedAt'] != null
-            ? DateTime.parse(json['updatedAt'] as String)
-            : null,
-        unreadCount: (json['unreadCount'] as int?) ?? 0,
-        accentHue: (json['accentHue'] as num?)?.toDouble() ?? 200,
-      );
+  factory Conversation.fromJson(Map<String, dynamic> json) {
+    final title = (json['title'] as String?)?.isNotEmpty == true
+        ? json['title'] as String
+        : (json['peer_name'] as String? ?? 'Chat');
+    final peer = json['peer_user_id'] as String? ?? '';
+    return Conversation(
+      id: json['id'] as String,
+      title: title,
+      peerUserId: peer,
+      lastMessage: json['last_message'] as String? ?? '',
+      lastSeq: (json['last_seq'] as num?)?.toInt() ?? 0,
+      unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'] as String)
+          : null,
+      accentHue: (peer.hashCode % 360).abs().toDouble(),
+    );
+  }
 }

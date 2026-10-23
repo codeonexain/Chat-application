@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../state/auth_controller.dart';
 import '../../state/chat_controller.dart';
@@ -23,6 +24,17 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final auth = context.read<AuthController>();
+      if (auth.user != null) {
+        context.read<ChatController>().loadFor(auth.user!);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -89,20 +101,28 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                 child: Text(
-                  '${filtered.length} conversation${filtered.length == 1 ? '' : 's'}',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  'API ${AppConfig.apiBase}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: AppColors.mute,
                       ),
                 ),
               ),
+              if (chat.error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Text(
+                    chat.error!,
+                    style: const TextStyle(color: AppColors.danger),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: TextField(
                   onChanged: (v) => setState(() => _query = v.trim()),
                   decoration: InputDecoration(
-                    hintText: 'Search people or messages',
+                    hintText: 'Search conversations',
                     prefixIcon: const Icon(Icons.search_rounded),
                     filled: true,
                     fillColor: AppColors.surface.withValues(alpha: 0.9),
@@ -111,35 +131,33 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 8),
               Expanded(
-                child: filtered.isEmpty
-                    ? EmptyState(
-                        title: _query.isEmpty
-                            ? 'No conversations yet'
-                            : 'Nothing matches',
-                        body: _query.isEmpty
-                            ? 'Start a thread with someone from your directory.'
-                            : 'Try a different name or phrase.',
-                        actionLabel: _query.isEmpty ? 'New chat' : null,
-                        onAction: _query.isEmpty ? _openNewChat : null,
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 100),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 2),
-                        itemBuilder: (context, index) {
-                          final conversation = filtered[index];
-                          return TweenAnimationBuilder<double>(
-                            tween: Tween(begin: 0, end: 1),
-                            duration: Duration(milliseconds: 280 + index * 40),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, value, child) => Opacity(
-                              opacity: value,
-                              child: Transform.translate(
-                                offset: Offset(0, 12 * (1 - value)),
-                                child: child,
+                child: RefreshIndicator(
+                  onRefresh: () => chat.loadFor(user),
+                  child: filtered.isEmpty
+                      ? ListView(
+                          children: [
+                            SizedBox(
+                              height: MediaQuery.sizeOf(context).height * 0.5,
+                              child: EmptyState(
+                                title: _query.isEmpty
+                                    ? 'No conversations yet'
+                                    : 'Nothing matches',
+                                body: _query.isEmpty
+                                    ? 'Start a chat by email of another Relay user.'
+                                    : 'Try a different name or phrase.',
+                                actionLabel: _query.isEmpty ? 'New chat' : null,
+                                onAction: _query.isEmpty ? _openNewChat : null,
                               ),
                             ),
-                            child: ConversationTile(
+                          ],
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 100),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 2),
+                          itemBuilder: (context, index) {
+                            final conversation = filtered[index];
+                            return ConversationTile(
                               conversation: conversation,
                               onTap: () async {
                                 await chat.openConversation(
@@ -155,10 +173,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 );
                               },
-                            ),
-                          );
-                        },
-                      ),
+                            );
+                          },
+                        ),
+                ),
               ),
             ],
           ),
@@ -178,5 +196,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const NewChatScreen()),
     );
+    if (!mounted) return;
+    final user = context.read<AuthController>().user;
+    if (user != null) {
+      await context.read<ChatController>().loadFor(user);
+    }
   }
 }

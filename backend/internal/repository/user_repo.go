@@ -20,10 +20,37 @@ func NewUserRepo(db *pgxpool.Pool) *UserRepo {
 
 func (r *UserRepo) Create(ctx context.Context, u domain.User) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO users (id, email, display_name, password_hash, bio, status, locale, timezone, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO users (id, email, display_name, password_hash, bio, status, locale, timezone, created_at, email_hash)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, encode(sha256(convert_to(lower($2), 'UTF8')), 'hex'))
 	`, u.ID, u.Email, u.DisplayName, u.PasswordHash, u.Bio, u.Status, u.Locale, u.Timezone, u.CreatedAt)
 	return err
+}
+
+func (r *UserRepo) ByEmailHashes(ctx context.Context, hashes []string, excludeUserID string) ([]domain.ContactMatch, error) {
+	if len(hashes) == 0 {
+		return []domain.ContactMatch{}, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT id, email, display_name, email_hash
+		FROM users
+		WHERE email_hash = ANY($1)
+		  AND id <> $2
+		  AND status = 'active'
+		LIMIT 100
+	`, hashes, excludeUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.ContactMatch, 0)
+	for rows.Next() {
+		var m domain.ContactMatch
+		if err := rows.Scan(&m.UserID, &m.Email, &m.DisplayName, &m.EmailHash); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 func (r *UserRepo) ByEmail(ctx context.Context, email string) (domain.User, error) {

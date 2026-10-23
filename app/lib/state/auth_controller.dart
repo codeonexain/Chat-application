@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/app_user.dart';
+import '../services/api_client.dart';
 import '../services/auth_service.dart';
 
 class AuthController extends ChangeNotifier {
@@ -13,6 +14,7 @@ class AuthController extends ChangeNotifier {
 
   AppUser? get user => _auth.currentUser;
   bool get isSignedIn => user != null;
+  String? get accessToken => _auth.accessToken;
 
   Future<void> bootstrap() async {
     await _auth.bootstrap();
@@ -39,9 +41,18 @@ class AuthController extends ChangeNotifier {
     return _run(() => _auth.updateProfile(name: name, bio: bio));
   }
 
-  List<AppUser> directory() => _auth.directory(excludingId: user?.id);
+  Future<void> deleteAccount() async {
+    busy = true;
+    notifyListeners();
+    try {
+      await _auth.deleteAccount();
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
 
-  AppUser? userById(String id) => _auth.userById(id);
+  AuthService get service => _auth;
 
   Future<bool> _run(Future<AppUser> Function() action) async {
     busy = true;
@@ -53,6 +64,11 @@ class AuthController extends ChangeNotifier {
       notifyListeners();
       return true;
     } on AuthException catch (e) {
+      error = e.message;
+      busy = false;
+      notifyListeners();
+      return false;
+    } on ApiException catch (e) {
       error = e.message;
       busy = false;
       notifyListeners();

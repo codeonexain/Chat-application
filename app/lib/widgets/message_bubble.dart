@@ -44,15 +44,18 @@ class MessageBubble extends StatelessWidget {
                 mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
               Text(
-                message.body,
+                message.body.isEmpty ? 'Message deleted' : message.body,
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                       color: AppColors.ink,
                       height: 1.35,
+                      fontStyle: message.body.isEmpty
+                          ? FontStyle.italic
+                          : FontStyle.normal,
                     ),
               ),
               const SizedBox(height: 6),
               Text(
-                DateFormat('HH:mm').format(message.sentAt),
+                DateFormat('HH:mm').format(message.sentAt.toLocal()),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       fontSize: 11,
                       color: AppColors.mute,
