@@ -53,6 +53,23 @@ class ChatApi {
     return ChatMessage.fromJson(res, myUserId: myUserId);
   }
 
+  Future<ChatMessage> editMessage({
+    required String messageId,
+    required String body,
+    required String myUserId,
+  }) async {
+    final res = await _api.patch('/v1/messages/$messageId', {'body': body});
+    return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<void> deleteMessage(String messageId, {required String scope}) async {
+    await _api.delete('/v1/messages/$messageId?scope=$scope');
+  }
+
+  Future<void> markDelivered(String messageId) async {
+    await _api.post('/v1/messages/$messageId/delivered');
+  }
+
   Future<List<Map<String, dynamic>>> discoverEmails(List<String> emails) async {
     final hashes = emails
         .map((e) => e.trim().toLowerCase())

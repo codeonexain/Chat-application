@@ -95,18 +95,22 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string) ([]domain.Con
 		SELECT c.id, c.type, c.title, c.created_at, c.updated_at,
 			COALESCE((
 				SELECT m.body FROM messages m
-				WHERE m.conversation_id = c.id
+				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
+				WHERE m.conversation_id = c.id AND h.message_id IS NULL
 				ORDER BY m.seq DESC NULLS LAST LIMIT 1
 			), ''),
 			COALESCE((
 				SELECT m.seq FROM messages m
-				WHERE m.conversation_id = c.id
+				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
+				WHERE m.conversation_id = c.id AND h.message_id IS NULL
 				ORDER BY m.seq DESC NULLS LAST LIMIT 1
 			), 0),
 			COALESCE((
 				SELECT COUNT(*) FROM messages m
 				JOIN conversation_members me ON me.conversation_id = c.id AND me.user_id = $1
-				WHERE m.conversation_id = c.id AND m.seq > me.last_read_seq AND m.sender_id <> $1
+				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
+				WHERE m.conversation_id = c.id AND m.seq > me.last_read_seq
+				  AND m.sender_id <> $1 AND h.message_id IS NULL
 			), 0),
 			COALESCE((
 				SELECT u.id::text FROM conversation_members cm
@@ -201,23 +205,102 @@ func (r *ChatRepo) ByID(ctx context.Context, id string) (domain.Message, error) 
 	`, id)
 }
 
-func (r *ChatRepo) ListMessages(ctx context.Context, conversationID string, afterSeq int64, limit int) ([]domain.Message, error) {
+func (r *ChatRepo) ListMessages(ctx context.Context, conversationID, userID string, afterSeq int64, limit int) ([]domain.Message, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	rows, err := r.db.Query(ctx, `
-		SELECT id, conversation_id, sender_id, sender_device_id, client_message_id, seq, body,
-		       reply_to_id, edited_at, deleted_for_everyone_at, created_at
-		FROM messages
-		WHERE conversation_id = $1 AND seq > $2
-		ORDER BY seq ASC
+		SELECT m.id, m.conversation_id, m.sender_id, m.sender_device_id, m.client_message_id, m.seq, m.body,
+		       m.reply_to_id, m.edited_at, m.deleted_for_everyone_at, m.created_at
+		FROM messages m
+		LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $4
+		WHERE m.conversation_id = $1 AND m.seq > $2 AND h.message_id IS NULL
+		ORDER BY m.seq ASC
 		LIMIT $3
-	`, conversationID, afterSeq, limit)
+	`, conversationID, afterSeq, limit, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	return scanMessages(rows)
+}
+
+func (r *ChatRepo) HideMessage(ctx context.Context, userID, messageID string) error {
+	tag, err := r.db.Exec(ctx, `
+		INSERT INTO message_hides (user_id, message_id, created_at)
+		SELECT $1, m.id, NOW()
+		FROM messages m
+		JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
+			AND cm.user_id = $1 AND cm.left_at IS NULL
+		WHERE m.id = $2
+		ON CONFLICT DO NOTHING
+	`, userID, messageID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// Already hidden, or not a member / missing message.
+		var exists bool
+		err = r.db.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM messages m
+				JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
+					AND cm.user_id = $1 AND cm.left_at IS NULL
+				WHERE m.id = $2
+			)
+		`, userID, messageID).Scan(&exists)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNotFound
+		}
+	}
+	return nil
+}
+
+// MaxDeliveryStates returns the strongest peer delivery state per message for the sender.
+func (r *ChatRepo) MaxDeliveryStates(ctx context.Context, messageIDs []string, senderID string) (map[string]domain.DeliveryState, error) {
+	out := make(map[string]domain.DeliveryState, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT md.message_id::text,
+			CASE
+				WHEN bool_or(md.state = 'read') THEN 'read'
+				WHEN bool_or(md.state = 'delivered') THEN 'delivered'
+				ELSE 'sent'
+			END
+		FROM message_delivery md
+		JOIN messages m ON m.id = md.message_id
+		WHERE md.message_id = ANY($1::uuid[]) AND m.sender_id = $2
+		GROUP BY md.message_id
+	`, messageIDs, senderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
+			return nil, err
+		}
+		out[id] = domain.DeliveryState(state)
+	}
+	return out, rows.Err()
+}
+
+func (r *ChatRepo) MarkDeliveriesRead(ctx context.Context, conversationID, readerID string, seq int64) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO message_delivery (message_id, recipient_user_id, state, updated_at)
+		SELECT m.id, $2, 'read', NOW()
+		FROM messages m
+		WHERE m.conversation_id = $1 AND m.seq <= $3 AND m.sender_id <> $2
+		ON CONFLICT (message_id, recipient_user_id) DO UPDATE
+		SET state = 'read', updated_at = NOW()
+	`, conversationID, readerID, seq)
+	return err
 }
 
 func (r *ChatRepo) EditMessage(ctx context.Context, id, senderID, body string) (domain.Message, error) {

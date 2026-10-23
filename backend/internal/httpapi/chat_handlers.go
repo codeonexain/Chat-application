@@ -140,9 +140,17 @@ func handleEditMessage(chat *service.ChatService) http.HandlerFunc {
 
 func handleDeleteMessage(chat *service.ChatService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		msg, err := chat.DeleteForEveryone(r.Context(), UserID(r.Context()), chi.URLParam(r, "messageId"))
+		scope := r.URL.Query().Get("scope")
+		if scope == "" {
+			scope = "everyone"
+		}
+		msg, err := chat.DeleteMessage(r.Context(), UserID(r.Context()), chi.URLParam(r, "messageId"), scope)
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		if scope == "me" {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "hidden", "id": msg.ID})
 			return
 		}
 		writeJSON(w, http.StatusOK, msg)

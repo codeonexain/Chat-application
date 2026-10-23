@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.3.0"
+const APIVersion = "0.3.1"
 
 type Dependencies struct {
 	Config      config.Config

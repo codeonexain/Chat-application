@@ -21,6 +21,7 @@ type testStack struct {
 	auth    *service.AuthService
 	account *service.AccountService
 	chat    *service.ChatService
+	hub     *realtime.Hub
 }
 
 func newStack(t *testing.T) *testStack {
@@ -76,6 +77,7 @@ func newStack(t *testing.T) *testStack {
 		pool:    pool,
 		auth:    auth,
 		account: service.NewAccountService(users, profiles, privacy, devices, blocks),
-		chat:    service.NewChatService(chatRepo, users, blocks, hub, nil),
+		chat:    service.NewChatService(chatRepo, users, blocks, privacy, hub, nil),
+		hub:     hub,
 	}
 }

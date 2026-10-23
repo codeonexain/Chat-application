@@ -1,9 +1,11 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.3.0
+  version: 0.3.1
   description: |
-    Relay chat backend. Phase 2 adds messaging; Phase 1 added email/password auth, devices, profile, privacy, and blocks.
+    Relay chat backend. Phase 2 messaging includes read/delivery receipts, edit,
+    delete-for-everyone (15m), and delete-for-me (per-user hide). Read receipt
+    fan-out respects privacy_settings.read_receipts_enabled.
 servers:
   - url: http://localhost:8080
 tags:
@@ -408,6 +410,97 @@ paths:
       responses:
         "201":
           description: Message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+  /v1/conversations/{id}/read:
+    post:
+      tags: [chat]
+      summary: Mark conversation read up to seq
+      description: Always advances last_read_seq. Broadcasts receipt.update only if the reader's read_receipts_enabled is true.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seq]
+              properties:
+                seq: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: Read cursor updated
+  /v1/messages/{messageId}:
+    patch:
+      tags: [chat]
+      summary: Edit own message
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: messageId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string }
+      responses:
+        "200":
+          description: Updated message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+    delete:
+      tags: [chat]
+      summary: Delete message
+      description: |
+        scope=everyone (default) — sender only, within 15 minutes; clears body for all.
+        scope=me — hide for the caller only (message_hides).
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: messageId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: scope
+          schema:
+            type: string
+            enum: [me, everyone]
+            default: everyone
+      responses:
+        "200":
+          description: Deleted or hidden
+  /v1/messages/{messageId}/delivered:
+    post:
+      tags: [chat]
+      summary: Ack message delivered
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: messageId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Delivered
   /v1/sync:
     post:
       tags: [chat]
@@ -534,4 +627,22 @@ components:
         profile_photo_visibility: { type: string, enum: [everyone, contacts, nobody] }
         add_permission: { type: string, enum: [everyone, contacts] }
         updated_at: { type: string, format: date-time }
+    Message:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        sender_id: { type: string, format: uuid }
+        sender_device_id: { type: string, format: uuid, nullable: true }
+        client_message_id: { type: string, format: uuid, nullable: true }
+        seq: { type: integer, format: int64 }
+        body: { type: string }
+        reply_to_id: { type: string, format: uuid, nullable: true }
+        edited_at: { type: string, format: date-time, nullable: true }
+        deleted_for_everyone_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        delivery_state:
+          type: string
+          enum: [sent, delivered, read]
+          description: Present for the sender when listing messages
 

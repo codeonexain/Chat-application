@@ -26,17 +26,19 @@ type Conversation struct {
 }
 
 type Message struct {
-	ID                    string     `json:"id"`
-	ConversationID        string     `json:"conversation_id"`
-	SenderID              string     `json:"sender_id"`
-	SenderDeviceID        *string    `json:"sender_device_id,omitempty"`
-	ClientMessageID       *string    `json:"client_message_id,omitempty"`
-	Seq                   int64      `json:"seq"`
-	Body                  string     `json:"body"`
-	ReplyToID             *string    `json:"reply_to_id,omitempty"`
-	EditedAt              *time.Time `json:"edited_at,omitempty"`
-	DeletedForEveryoneAt  *time.Time `json:"deleted_for_everyone_at,omitempty"`
-	CreatedAt             time.Time  `json:"created_at"`
+	ID                   string     `json:"id"`
+	ConversationID       string     `json:"conversation_id"`
+	SenderID             string     `json:"sender_id"`
+	SenderDeviceID       *string    `json:"sender_device_id,omitempty"`
+	ClientMessageID      *string    `json:"client_message_id,omitempty"`
+	Seq                  int64      `json:"seq"`
+	Body                 string     `json:"body"`
+	ReplyToID            *string    `json:"reply_to_id,omitempty"`
+	EditedAt             *time.Time `json:"edited_at,omitempty"`
+	DeletedForEveryoneAt *time.Time `json:"deleted_for_everyone_at,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+	// DeliveryState is set for the sender when listing: sent|delivered|read.
+	DeliveryState DeliveryState `json:"delivery_state,omitempty"`
 }
 
 type DeliveryState string

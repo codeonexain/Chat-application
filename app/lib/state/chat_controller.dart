@@ -34,6 +34,7 @@ class ChatController extends ChangeNotifier {
     try {
       activeMessages =
           await _api.listMessages(conversationId, myUserId: userId);
+      await _ackPeerMessages();
       if (activeMessages.isNotEmpty) {
         await _api.markRead(conversationId, activeMessages.last.seq);
       }
@@ -44,6 +45,17 @@ class ChatController extends ChangeNotifier {
     } finally {
       busy = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> _ackPeerMessages() async {
+    for (final m in activeMessages) {
+      if (m.mine || m.deletedForEveryone) continue;
+      try {
+        await _api.markDelivered(m.id);
+      } catch (_) {
+        // Best-effort; unread/list still works without delivery ack.
+      }
     }
   }
 
@@ -58,7 +70,10 @@ class ChatController extends ChangeNotifier {
         body: body,
         myUserId: userId,
       );
-      activeMessages = [...activeMessages, msg];
+      activeMessages = [
+        ...activeMessages,
+        msg.copyWith(deliveryState: msg.deliveryState.isEmpty ? 'sent' : msg.deliveryState),
+      ];
       conversations = await _api.listConversations();
       error = null;
     } on ApiException catch (e) {
@@ -67,6 +82,57 @@ class ChatController extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+  }
+
+  Future<void> deleteForMe(String messageId) async {
+    try {
+      await _api.deleteMessage(messageId, scope: 'me');
+      activeMessages =
+          activeMessages.where((m) => m.id != messageId).toList(growable: false);
+      conversations = await _api.listConversations();
+      error = null;
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteForEveryone(String messageId) async {
+    try {
+      await _api.deleteMessage(messageId, scope: 'everyone');
+      activeMessages = activeMessages
+          .map((m) {
+            if (m.id != messageId) return m;
+            return m.copyWith(
+              body: '',
+              deletedForEveryoneAt: DateTime.now().toUtc(),
+            );
+          })
+          .toList(growable: false);
+      conversations = await _api.listConversations();
+      error = null;
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    notifyListeners();
+  }
+
+  Future<void> editMessage(String userId, String messageId, String body) async {
+    try {
+      final updated = await _api.editMessage(
+        messageId: messageId,
+        body: body,
+        myUserId: userId,
+      );
+      activeMessages = activeMessages
+          .map((m) => m.id == messageId ? updated : m)
+          .toList(growable: false);
+      conversations = await _api.listConversations();
+      error = null;
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    notifyListeners();
   }
 
   Future<Conversation?> startWithEmail(String myUserId, String email) async {

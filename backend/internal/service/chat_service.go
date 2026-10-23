@@ -19,6 +19,7 @@ type ChatService struct {
 	chat     *repository.ChatRepo
 	users    *repository.UserRepo
 	blocks   *repository.BlockRepo
+	privacy  *repository.PrivacyRepo
 	hub      *realtime.Hub
 	presence *realtime.PresenceStore
 }
@@ -27,10 +28,14 @@ func NewChatService(
 	chat *repository.ChatRepo,
 	users *repository.UserRepo,
 	blocks *repository.BlockRepo,
+	privacy *repository.PrivacyRepo,
 	hub *realtime.Hub,
 	presence *realtime.PresenceStore,
 ) *ChatService {
-	return &ChatService{chat: chat, users: users, blocks: blocks, hub: hub, presence: presence}
+	return &ChatService{
+		chat: chat, users: users, blocks: blocks, privacy: privacy,
+		hub: hub, presence: presence,
+	}
 }
 
 func (s *ChatService) Discover(ctx context.Context, userID string, emailHashes []string) ([]domain.ContactMatch, error) {
@@ -176,7 +181,35 @@ func (s *ChatService) ListMessages(ctx context.Context, userID, conversationID s
 	if !ok {
 		return nil, ErrForbidden
 	}
-	return s.chat.ListMessages(ctx, conversationID, afterSeq, limit)
+	msgs, err := s.chat.ListMessages(ctx, conversationID, userID, afterSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	return s.enrichDelivery(ctx, userID, msgs)
+}
+
+func (s *ChatService) enrichDelivery(ctx context.Context, viewerID string, msgs []domain.Message) ([]domain.Message, error) {
+	ids := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		if m.SenderID == viewerID {
+			ids = append(ids, m.ID)
+		}
+	}
+	states, err := s.chat.MaxDeliveryStates(ctx, ids, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range msgs {
+		if msgs[i].SenderID != viewerID {
+			continue
+		}
+		if st, ok := states[msgs[i].ID]; ok {
+			msgs[i].DeliveryState = st
+		} else {
+			msgs[i].DeliveryState = domain.DeliverySent
+		}
+	}
+	return msgs, nil
 }
 
 func (s *ChatService) Edit(ctx context.Context, userID, messageID, body string) (domain.Message, error) {
@@ -211,6 +244,30 @@ func (s *ChatService) DeleteForEveryone(ctx context.Context, userID, messageID s
 	return msg, nil
 }
 
+func (s *ChatService) DeleteForMe(ctx context.Context, userID, messageID string) error {
+	if err := s.chat.HideMessage(ctx, userID, messageID); err != nil {
+		if err == repository.ErrNotFound {
+			return ErrNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *ChatService) DeleteMessage(ctx context.Context, userID, messageID, scope string) (domain.Message, error) {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "", "everyone":
+		return s.DeleteForEveryone(ctx, userID, messageID)
+	case "me":
+		if err := s.DeleteForMe(ctx, userID, messageID); err != nil {
+			return domain.Message{}, err
+		}
+		return domain.Message{ID: messageID}, nil
+	default:
+		return domain.Message{}, ErrValidation
+	}
+}
+
 func (s *ChatService) MarkDelivered(ctx context.Context, userID, messageID string) error {
 	msg, err := s.chat.ByID(ctx, messageID)
 	if err != nil {
@@ -237,6 +294,18 @@ func (s *ChatService) MarkRead(ctx context.Context, userID, conversationID strin
 	}
 	if err := s.chat.MarkRead(ctx, conversationID, userID, seq); err != nil {
 		return err
+	}
+	_ = s.chat.MarkDeliveriesRead(ctx, conversationID, userID, seq)
+
+	broadcast := true
+	if s.privacy != nil {
+		priv, err := s.privacy.ByUser(ctx, userID)
+		if err == nil && !priv.ReadReceiptsEnabled {
+			broadcast = false
+		}
+	}
+	if !broadcast {
+		return nil
 	}
 	members, _ := s.chat.MemberIDs(ctx, conversationID)
 	raw, _ := json.Marshal(map[string]any{
@@ -307,12 +376,16 @@ func (s *ChatService) Sync(ctx context.Context, userID string, since map[string]
 	batches := make([]map[string]any, 0)
 	for _, c := range convs {
 		after := since[c.ID]
-		msgs, err := s.chat.ListMessages(ctx, c.ID, after, limit)
+		msgs, err := s.chat.ListMessages(ctx, c.ID, userID, after, limit)
 		if err != nil {
 			return nil, err
 		}
 		if len(msgs) == 0 {
 			continue
+		}
+		msgs, err = s.enrichDelivery(ctx, userID, msgs)
+		if err != nil {
+			return nil, err
 		}
 		batches = append(batches, map[string]any{
 			"conversation": c,

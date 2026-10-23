@@ -115,7 +115,7 @@ func main() {
 		DeletionGrace: cfg.AccountDeletionGrace,
 	})
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
-	chatSvc := service.NewChatService(chatRepo, users, blocks, hub, presence)
+	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
