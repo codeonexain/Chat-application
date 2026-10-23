@@ -12,8 +12,12 @@ import '../../widgets/conversation_tile.dart';
 import '../../widgets/empty_state.dart';
 import '../chat/chat_screen.dart';
 import '../chat/new_chat_screen.dart';
+import '../chat/new_group_screen.dart';
+import '../chat/starred_screen.dart';
 import '../profile/profile_screen.dart';
 import '../settings/settings_screen.dart';
+import '../status/status_screen.dart';
+import '../../widgets/incoming_call_banner.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -55,8 +59,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       body: AtmosphereBackground(
-        child: SafeArea(
-          child: Column(
+        child: Column(
+          children: [
+            const IncomingCallBanner(),
+            Expanded(
+              child: SafeArea(
+                top: false,
+                child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
@@ -65,6 +74,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     const BrandMark(size: 40, compact: true),
                     const Spacer(),
+                    IconButton(
+                      tooltip: 'Starred',
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const StarredScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.star_outline_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'Status',
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const StatusScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.amp_stories_outlined),
+                    ),
                     IconButton(
                       tooltip: 'Settings',
                       onPressed: () {
@@ -179,15 +210,39 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ],
-          ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openNewChat,
-        backgroundColor: AppColors.ink,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.edit_outlined),
-        label: const Text('New chat'),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'group',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const NewGroupScreen()),
+              );
+              if (!mounted) return;
+              final u = context.read<AuthController>().user;
+              if (u != null) await context.read<ChatController>().loadFor(u);
+            },
+            backgroundColor: AppColors.signal,
+            child: const Icon(Icons.group_add_outlined),
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.extended(
+            heroTag: 'chat',
+            onPressed: _openNewChat,
+            backgroundColor: AppColors.ink,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('New chat'),
+          ),
+        ],
       ),
     );
   }

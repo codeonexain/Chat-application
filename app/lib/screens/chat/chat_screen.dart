@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -9,7 +15,9 @@ import '../../state/auth_controller.dart';
 import '../../state/chat_controller.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../../widgets/avatar_chip.dart';
+import '../../widgets/incoming_call_banner.dart';
 import '../../widgets/message_bubble.dart';
+import 'chat_info_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.conversation});
@@ -23,13 +31,28 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _composer = TextEditingController();
   final _scroll = ScrollController();
+  final _search = TextEditingController();
   bool _showEmoji = false;
+  bool _searching = false;
+  Timer? _typingTimer;
 
   @override
   void dispose() {
+    _typingTimer?.cancel();
+    context.read<ChatController>().sendTyping(false);
     _composer.dispose();
     _scroll.dispose();
+    _search.dispose();
     super.dispose();
+  }
+
+  void _onComposerChanged(String _) {
+    final chat = context.read<ChatController>();
+    chat.sendTyping(true);
+    _typingTimer?.cancel();
+    _typingTimer = Timer(const Duration(seconds: 2), () {
+      chat.sendTyping(false);
+    });
   }
 
   Future<void> _send() async {
@@ -39,6 +62,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final chat = context.read<ChatController>();
     _composer.clear();
     setState(() => _showEmoji = false);
+    chat.sendTyping(false);
     await chat.send(auth.user!.id, text);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     if (_scroll.hasClients) {
@@ -63,16 +87,34 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.line,
-                  borderRadius: BorderRadius.circular(999),
-                ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.reply_rounded),
+                title: const Text('Reply'),
+                onTap: () => Navigator.pop(context, 'reply'),
               ),
-              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(Icons.add_reaction_outlined),
+                title: const Text('React'),
+                onTap: () => Navigator.pop(context, 'react'),
+              ),
+              ListTile(
+                leading: Icon(message.starred
+                    ? Icons.star_rounded
+                    : Icons.star_outline_rounded),
+                title: Text(message.starred ? 'Unstar' : 'Star'),
+                onTap: () => Navigator.pop(context, 'star'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.shortcut_rounded),
+                title: const Text('Forward'),
+                onTap: () => Navigator.pop(context, 'forward'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: const Text('Copy'),
+                onTap: () => Navigator.pop(context, 'copy'),
+              ),
               if (message.mine &&
                   !message.deletedForEveryone &&
                   message.body.isNotEmpty)
@@ -88,7 +130,8 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               if (message.canDeleteForEveryone)
                 ListTile(
-                  leading: Icon(Icons.delete_outline, color: Colors.red.shade700),
+                  leading:
+                      Icon(Icons.delete_outline, color: Colors.red.shade700),
                   title: Text(
                     'Delete for everyone',
                     style: TextStyle(color: Colors.red.shade700),
@@ -103,6 +146,16 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (!mounted || action == null) return;
     switch (action) {
+      case 'reply':
+        chat.setReplyTo(message);
+      case 'react':
+        await chat.react(message.id, '👍');
+      case 'star':
+        await chat.toggleStar(message.id, !message.starred);
+      case 'forward':
+        await _forward(message);
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: message.body));
       case 'me':
         await chat.deleteForMe(message.id);
       case 'everyone':
@@ -117,6 +170,130 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _forward(ChatMessage message) async {
+    final chat = context.read<ChatController>();
+    final targets = chat.conversations
+        .where((c) => c.id != chat.activeConversationId)
+        .toList();
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No other chats to forward to')),
+      );
+      return;
+    }
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Forward to'),
+        children: targets
+            .map(
+              (c) => SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, c.id),
+                child: Text(c.title),
+              ),
+            )
+            .toList(),
+      ),
+    );
+    if (picked != null) await chat.forwardTo(message.id, picked);
+  }
+
+  Future<void> _attach() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: const Text('Photo / video'),
+              onTap: () => Navigator.pop(context, 'image'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.insert_drive_file_outlined),
+              title: const Text('Document'),
+              onTap: () => Navigator.pop(context, 'file'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.mic_none_rounded),
+              title: const Text('Voice note (file)'),
+              onTap: () => Navigator.pop(context, 'voice'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final auth = context.read<AuthController>();
+    final chat = context.read<ChatController>();
+    if (choice == 'image') {
+      final x = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (x == null) return;
+      await chat.sendFile(
+        userId: auth.user!.id,
+        file: File(x.path),
+        contentType: 'image/jpeg',
+      );
+    } else {
+      final res = await FilePicker.platform.pickFiles(
+        type: choice == 'voice' ? FileType.audio : FileType.any,
+      );
+      if (res == null || res.files.single.path == null) return;
+      final path = res.files.single.path!;
+      final name = res.files.single.name.toLowerCase();
+      var ctype = 'application/octet-stream';
+      if (name.endsWith('.pdf')) ctype = 'application/pdf';
+      if (name.endsWith('.png')) ctype = 'image/png';
+      if (name.endsWith('.jpg') || name.endsWith('.jpeg')) ctype = 'image/jpeg';
+      if (choice == 'voice') ctype = 'audio/mpeg';
+      await chat.sendFile(
+        userId: auth.user!.id,
+        file: File(path),
+        contentType: ctype,
+        voice: choice == 'voice',
+      );
+    }
+    if (chat.error != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(chat.error!)));
+    }
+  }
+
+  Future<void> _createPoll() async {
+    final q = TextEditingController();
+    final o1 = TextEditingController();
+    final o2 = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Create poll'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: q, decoration: const InputDecoration(hintText: 'Question')),
+            TextField(controller: o1, decoration: const InputDecoration(hintText: 'Option 1')),
+            TextField(controller: o2, decoration: const InputDecoration(hintText: 'Option 2')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Send')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final auth = context.read<AuthController>();
+    await context.read<ChatController>().sendPoll(
+          auth.user!.id,
+          q.text.trim(),
+          [o1.text.trim(), o2.text.trim()].where((e) => e.isNotEmpty).toList(),
+        );
+    q.dispose();
+    o1.dispose();
+    o2.dispose();
+  }
+
   Future<void> _editMessage(ChatMessage message) async {
     final controller = TextEditingController(text: message.body);
     final next = await showDialog<String>(
@@ -128,7 +305,6 @@ class _ChatScreenState extends State<ChatScreen> {
             controller: controller,
             autofocus: true,
             maxLines: 4,
-            decoration: const InputDecoration(hintText: 'Message'),
           ),
           actions: [
             TextButton(
@@ -146,11 +322,9 @@ class _ChatScreenState extends State<ChatScreen> {
     controller.dispose();
     if (next == null || next.isEmpty || !mounted) return;
     final auth = context.read<AuthController>();
-    await context.read<ChatController>().editMessage(
-          auth.user!.id,
-          message.id,
-          next,
-        );
+    await context
+        .read<ChatController>()
+        .editMessage(auth.user!.id, message.id, next);
   }
 
   @override
@@ -163,15 +337,19 @@ class _ChatScreenState extends State<ChatScreen> {
         .take(2)
         .map((p) => p[0].toUpperCase())
         .join();
+    final subtitle = chat.typingUserId != null
+        ? 'typing…'
+        : (chat.peerPresenceLabel ?? '');
 
     return Scaffold(
       body: AtmosphereBackground(
         child: Column(
           children: [
+            const IncomingCallBanner(),
             SafeArea(
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 16, 8),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                 child: Row(
                   children: [
                     IconButton(
@@ -185,20 +363,112 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        widget.conversation.title,
-                        style: Theme.of(context).textTheme.titleMedium,
+                      child: _searching
+                          ? TextField(
+                              controller: _search,
+                              autofocus: true,
+                              decoration: const InputDecoration(
+                                hintText: 'Search in chat',
+                                isDense: true,
+                              ),
+                              onChanged: (q) => chat.searchInChat(q),
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.conversation.title,
+                                  style:
+                                      Theme.of(context).textTheme.titleMedium,
+                                ),
+                                if (subtitle.isNotEmpty)
+                                  Text(
+                                    subtitle,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(color: AppColors.signal),
+                                  ),
+                              ],
+                            ),
+                    ),
+                    IconButton(
+                      onPressed: () {
+                        setState(() {
+                          _searching = !_searching;
+                          if (!_searching) {
+                            _search.clear();
+                            final user = context.read<AuthController>().user;
+                            if (user != null) chat.refreshActive(user.id);
+                          }
+                        });
+                      },
+                      icon: Icon(
+                        _searching ? Icons.close_rounded : Icons.search_rounded,
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Refresh',
+                      tooltip: 'Chat info',
                       onPressed: () {
-                        final user = context.read<AuthController>().user;
-                        if (user != null) {
-                          context.read<ChatController>().refreshActive(user.id);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ChatInfoScreen(
+                              conversation: widget.conversation,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.info_outline_rounded),
+                    ),
+                    PopupMenuButton<String>(
+                      onSelected: (v) async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        switch (v) {
+                          case 'mute':
+                            await chat.patchActive(mutedMinutes: 60 * 8);
+                          case 'unmute':
+                            await chat.patchActive(unmute: true);
+                          case 'pin':
+                            await chat.patchActive(pinned: true);
+                          case 'unpin':
+                            await chat.patchActive(pinned: false);
+                          case 'archive':
+                            final nav = Navigator.of(context);
+                            await chat.patchActive(archived: true);
+                            nav.pop();
+                          case 'clear':
+                            await chat.patchActive(clear: true);
+                          case 'voice':
+                            await chat.startCall('voice');
+                            messenger.showSnackBar(
+                              const SnackBar(content: Text('Calling…')),
+                            );
+                          case 'video':
+                            await chat.startCall('video');
+                            messenger.showSnackBar(
+                              const SnackBar(content: Text('Video calling…')),
+                            );
+                          case 'poll':
+                            await _createPoll();
                         }
                       },
-                      icon: const Icon(Icons.refresh_rounded),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'voice', child: Text('Voice call')),
+                        PopupMenuItem(value: 'video', child: Text('Video call')),
+                        PopupMenuItem(value: 'poll', child: Text('Create poll')),
+                        PopupMenuItem(value: 'mute', child: Text('Mute 8h')),
+                        PopupMenuItem(value: 'unmute', child: Text('Unmute')),
+                        PopupMenuItem(value: 'pin', child: Text('Pin')),
+                        PopupMenuItem(value: 'unpin', child: Text('Unpin')),
+                        PopupMenuItem(
+                          value: 'archive',
+                          child: Text('Archive'),
+                        ),
+                        PopupMenuItem(
+                          value: 'clear',
+                          child: Text('Clear chat'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -229,6 +499,26 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ),
+            if (chat.replyTo != null)
+              Container(
+                color: AppColors.surface,
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Replying: ${chat.replyTo!.body}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => chat.setReplyTo(null),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
             Container(
               decoration: BoxDecoration(
                 color: AppColors.surface.withValues(alpha: 0.92),
@@ -242,9 +532,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                      padding: const EdgeInsets.fromLTRB(4, 10, 12, 10),
                       child: Row(
                         children: [
+                          IconButton(
+                            onPressed: _attach,
+                            icon: const Icon(Icons.attach_file_rounded,
+                                color: AppColors.mute),
+                          ),
                           IconButton(
                             onPressed: () =>
                                 setState(() => _showEmoji = !_showEmoji),
@@ -261,6 +556,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               minLines: 1,
                               maxLines: 4,
                               textInputAction: TextInputAction.send,
+                              onChanged: _onComposerChanged,
                               onSubmitted: (_) => _send(),
                               decoration: const InputDecoration(
                                 hintText: 'Write a message',

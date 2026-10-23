@@ -119,7 +119,8 @@ func main() {
 		DeletionGrace: cfg.AccountDeletionGrace,
 	})
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
-	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence)
+	pollRepo := repository.NewPollRepo(db)
+	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence).WithPolls(pollRepo)
 	publicBase := "http://localhost" + cfg.HTTPAddr
 	if cfg.HTTPAddr != "" && cfg.HTTPAddr[0] == ':' {
 		publicBase = "http://localhost" + cfg.HTTPAddr

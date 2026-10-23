@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -141,6 +142,63 @@ func (s *ChatService) BroadcastPresence(ctx context.Context, userID string, onli
 		"user_id": userID, "online": online, "at": time.Now().UTC(),
 	})
 	_ = s.hub.SendToUsers(targets, realtime.Envelope{Type: "presence", Payload: raw})
+}
+
+type PollInput struct {
+	ConversationID  string
+	SenderID        string
+	SenderDeviceID  string
+	ClientMessageID string
+	Question        string
+	Options         []string
+	Multi           bool
+}
+
+func (s *ChatService) CreatePoll(ctx context.Context, in PollInput) (domain.Message, error) {
+	if s.polls == nil || strings.TrimSpace(in.Question) == "" || len(in.Options) < 2 || len(in.Options) > 12 {
+		return domain.Message{}, ErrValidation
+	}
+	body := "📊 " + strings.TrimSpace(in.Question)
+	msg, err := s.Send(ctx, SendInput{
+		ConversationID:  in.ConversationID,
+		SenderID:        in.SenderID,
+		SenderDeviceID:  in.SenderDeviceID,
+		ClientMessageID: in.ClientMessageID,
+		Body:            body,
+		MessageType:     "text",
+	})
+	if err != nil {
+		return domain.Message{}, err
+	}
+	opts, err := s.polls.Create(ctx, msg.ID, in.Question, in.Multi, in.Options)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	_ = opts
+	return msg, nil
+}
+
+func (s *ChatService) VotePoll(ctx context.Context, userID, messageID, optionID string) error {
+	if s.polls == nil {
+		return ErrValidation
+	}
+	msg, err := s.chat.ByID(ctx, messageID)
+	if err != nil {
+		return ErrNotFound
+	}
+	ok, err := s.chat.IsMember(ctx, msg.ConversationID, userID)
+	if err != nil || !ok {
+		return ErrForbidden
+	}
+	return s.polls.Vote(ctx, optionID, userID)
+}
+
+func (s *ChatService) ListMembers(ctx context.Context, userID, conversationID string) ([]string, error) {
+	ok, err := s.chat.IsMember(ctx, conversationID, userID)
+	if err != nil || !ok {
+		return nil, ErrForbidden
+	}
+	return s.chat.MemberIDs(ctx, conversationID)
 }
 
 func (s *ChatService) CreateGroup(ctx context.Context, creatorID, title string, memberIDs []string) (domain.Conversation, error) {

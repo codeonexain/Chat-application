@@ -129,7 +129,7 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchiv
 			cm.muted_until, cm.archived_at, cm.pinned_at, cm.role
 		FROM conversations c
 		JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $1 AND cm.left_at IS NULL
-		WHERE ($2 OR cm.archived_at IS NULL)
+		WHERE ($2::boolean OR cm.archived_at IS NULL)
 		ORDER BY cm.pinned_at DESC NULLS LAST, c.updated_at DESC
 		LIMIT 100
 	`, userID, includeArchived)

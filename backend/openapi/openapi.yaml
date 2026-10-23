@@ -1,7 +1,7 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.3.1
+  version: 0.4.0
   description: |
     Relay chat backend. Phase 2 messaging includes read/delivery receipts, edit,
     delete-for-everyone (15m), and delete-for-me (per-user hide). Read receipt

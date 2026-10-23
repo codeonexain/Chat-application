@@ -20,6 +20,7 @@ type ChatService struct {
 	users    *repository.UserRepo
 	blocks   *repository.BlockRepo
 	privacy  *repository.PrivacyRepo
+	polls    *repository.PollRepo
 	hub      *realtime.Hub
 	presence *realtime.PresenceStore
 }
@@ -36,6 +37,11 @@ func NewChatService(
 		chat: chat, users: users, blocks: blocks, privacy: privacy,
 		hub: hub, presence: presence,
 	}
+}
+
+func (s *ChatService) WithPolls(polls *repository.PollRepo) *ChatService {
+	s.polls = polls
+	return s
 }
 
 func (s *ChatService) Discover(ctx context.Context, userID string, emailHashes []string) ([]domain.ContactMatch, error) {

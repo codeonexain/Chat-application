@@ -106,6 +106,17 @@ func handlePresence(chat *service.ChatService) http.HandlerFunc {
 	}
 }
 
+func handleListMembers(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ids, err := chat.ListMembers(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"member_ids": ids})
+	}
+}
+
 func handleCreateGroup(chat *service.ChatService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

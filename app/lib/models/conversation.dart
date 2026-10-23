@@ -8,6 +8,10 @@ class Conversation {
     this.unreadCount = 0,
     this.updatedAt,
     this.accentHue = 200,
+    this.pinned = false,
+    this.archived = false,
+    this.muted = false,
+    this.type = 'direct',
   });
 
   final String id;
@@ -18,12 +22,19 @@ class Conversation {
   final int unreadCount;
   final DateTime? updatedAt;
   final double accentHue;
+  final bool pinned;
+  final bool archived;
+  final bool muted;
+  final String type;
 
   Conversation copyWith({
     String? lastMessage,
     int? lastSeq,
     int? unreadCount,
     DateTime? updatedAt,
+    bool? pinned,
+    bool? archived,
+    bool? muted,
   }) {
     return Conversation(
       id: id,
@@ -34,6 +45,10 @@ class Conversation {
       unreadCount: unreadCount ?? this.unreadCount,
       updatedAt: updatedAt ?? this.updatedAt,
       accentHue: accentHue,
+      pinned: pinned ?? this.pinned,
+      archived: archived ?? this.archived,
+      muted: muted ?? this.muted,
+      type: type,
     );
   }
 
@@ -53,6 +68,10 @@ class Conversation {
           ? DateTime.tryParse(json['updated_at'] as String)
           : null,
       accentHue: (peer.hashCode % 360).abs().toDouble(),
+      pinned: json['pinned_at'] != null,
+      archived: json['archived_at'] != null,
+      muted: json['muted_until'] != null,
+      type: json['type'] as String? ?? 'direct',
     );
   }
 }

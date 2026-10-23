@@ -48,6 +48,36 @@ class MessageBubble extends StatelessWidget {
               crossAxisAlignment:
                   mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
+                if (message.forwarded)
+                  Text(
+                    'Forwarded',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                          color: AppColors.mute,
+                          fontStyle: FontStyle.italic,
+                        ),
+                  ),
+                if (message.replyPreview != null) ...[
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: AppColors.signal, width: 3),
+                      ),
+                      color: AppColors.paper.withValues(alpha: 0.6),
+                    ),
+                    child: Text(
+                      message.replyPreview!.deleted
+                          ? 'Deleted message'
+                          : message.replyPreview!.body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
                 Text(
                   deleted ? 'This message was deleted' : message.body,
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
@@ -57,10 +87,39 @@ class MessageBubble extends StatelessWidget {
                             deleted ? FontStyle.italic : FontStyle.normal,
                       ),
                 ),
+                if (message.reactions.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 4,
+                    children: _groupReactions(message.reactions)
+                        .entries
+                        .map(
+                          (e) => Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.paper,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.line),
+                            ),
+                            child: Text('${e.key} ${e.value}'),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (message.starred)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 4),
+                        child: Icon(Icons.star_rounded,
+                            size: 12, color: AppColors.signal),
+                      ),
                     if (message.editedAt != null && !deleted) ...[
                       Text(
                         'edited',
@@ -91,6 +150,14 @@ class MessageBubble extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Map<String, int> _groupReactions(List<MessageReaction> list) {
+    final map = <String, int>{};
+    for (final r in list) {
+      map[r.emoji] = (map[r.emoji] ?? 0) + 1;
+    }
+    return map;
   }
 }
 

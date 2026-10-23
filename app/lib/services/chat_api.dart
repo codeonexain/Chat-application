@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
@@ -13,8 +14,9 @@ class ChatApi {
   final ApiClient _api;
   static const _uuid = Uuid();
 
-  Future<List<Conversation>> listConversations() async {
-    final res = await _api.get('/v1/conversations');
+  Future<List<Conversation>> listConversations({bool archived = false}) async {
+    final q = archived ? '?archived=true' : '';
+    final res = await _api.get('/v1/conversations$q');
     final list = (res['conversations'] as List<dynamic>? ?? [])
         .cast<Map<String, dynamic>>();
     return list.map(Conversation.fromJson).toList();
@@ -25,14 +27,50 @@ class ChatApi {
     return Conversation.fromJson(res);
   }
 
+  Future<Conversation> createGroup(String title, List<String> memberIds) async {
+    final res = await _api.post('/v1/conversations/groups', {
+      'title': title,
+      'member_ids': memberIds,
+    });
+    return Conversation.fromJson(res);
+  }
+
+  Future<List<String>> listMembers(String conversationId) async {
+    final res = await _api.get('/v1/conversations/$conversationId/members');
+    return (res['member_ids'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toList();
+  }
+
+  Future<void> addMember(String conversationId, String userId) async {
+    await _api.post('/v1/conversations/$conversationId/members/$userId');
+  }
+
+  Future<void> removeMember(String conversationId, String userId) async {
+    await _api.delete('/v1/conversations/$conversationId/members/$userId');
+  }
+
   Future<List<ChatMessage>> listMessages(
     String conversationId, {
     int afterSeq = 0,
     String? myUserId,
+    String? query,
   }) async {
+    final q = query != null && query.isNotEmpty
+        ? '&q=${Uri.encodeQueryComponent(query)}'
+        : '';
     final res = await _api.get(
-      '/v1/conversations/$conversationId/messages?after_seq=$afterSeq&limit=100',
+      '/v1/conversations/$conversationId/messages?after_seq=$afterSeq&limit=100$q',
     );
+    final list =
+        (res['messages'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    return list
+        .map((m) => ChatMessage.fromJson(m, myUserId: myUserId))
+        .toList();
+  }
+
+  Future<List<ChatMessage>> listStarred({String? myUserId}) async {
+    final res = await _api.get('/v1/messages/starred');
     final list =
         (res['messages'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
     return list
@@ -45,12 +83,40 @@ class ChatApi {
     required String body,
     required String myUserId,
     String? clientMessageId,
+    String? replyToId,
+    String? mediaId,
+    String? messageType,
+    bool viewOnce = false,
   }) async {
     final res = await _api.post('/v1/conversations/$conversationId/messages', {
       'client_message_id': clientMessageId ?? _uuid.v4(),
       'body': body,
+      if (replyToId != null) 'reply_to_id': replyToId,
+      if (mediaId != null) 'media_id': mediaId,
+      if (messageType != null) 'message_type': messageType,
+      'view_once': viewOnce,
     });
     return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<ChatMessage> createPoll({
+    required String conversationId,
+    required String question,
+    required List<String> options,
+    required String myUserId,
+    bool multi = false,
+  }) async {
+    final res = await _api.post('/v1/conversations/$conversationId/polls', {
+      'client_message_id': _uuid.v4(),
+      'question': question,
+      'options': options,
+      'multi': multi,
+    });
+    return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<void> votePoll(String messageId, String optionId) async {
+    await _api.post('/v1/messages/$messageId/vote', {'option_id': optionId});
   }
 
   Future<ChatMessage> editMessage({
@@ -68,6 +134,57 @@ class ChatApi {
 
   Future<void> markDelivered(String messageId) async {
     await _api.post('/v1/messages/$messageId/delivered');
+  }
+
+  Future<void> react(String messageId, String emoji, {bool add = true}) async {
+    await _api.post('/v1/messages/$messageId/reactions', {
+      'emoji': emoji,
+      'add': add,
+    });
+  }
+
+  Future<void> star(String messageId, {bool starred = true}) async {
+    await _api.post('/v1/messages/$messageId/star', {'starred': starred});
+  }
+
+  Future<ChatMessage> forward({
+    required String messageId,
+    required String conversationId,
+    required String myUserId,
+  }) async {
+    final res = await _api.post('/v1/messages/forward', {
+      'message_id': messageId,
+      'conversation_id': conversationId,
+      'client_message_id': _uuid.v4(),
+    });
+    return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<void> patchConversation(
+    String id, {
+    int? mutedMinutes,
+    bool unmute = false,
+    bool? archived,
+    bool? pinned,
+    bool clear = false,
+  }) async {
+    await _api.patch('/v1/conversations/$id', {
+      if (mutedMinutes != null) 'muted_minutes': mutedMinutes,
+      if (unmute) 'unmute': true,
+      if (archived != null) 'archived': archived,
+      if (pinned != null) 'pinned': pinned,
+      if (clear) 'clear': true,
+    });
+  }
+
+  Future<void> setDisappearing(String conversationId, int seconds) async {
+    await _api.post('/v1/conversations/$conversationId/disappearing', {
+      'seconds': seconds,
+    });
+  }
+
+  Future<Map<String, dynamic>> presence(String userId) async {
+    return _api.get('/v1/users/$userId/presence');
   }
 
   Future<List<Map<String, dynamic>>> discoverEmails(List<String> emails) async {
@@ -91,5 +208,86 @@ class ChatApi {
   Future<String> wsTicket() async {
     final res = await _api.post('/v1/ws/ticket');
     return res['ticket'] as String;
+  }
+
+  Future<Map<String, dynamic>> createMedia(String contentType) async {
+    return _api.post('/v1/media/upload-url', {'content_type': contentType});
+  }
+
+  Future<Map<String, dynamic>> completeMedia(String id, int byteSize) async {
+    return _api.post('/v1/media/$id/complete', {'byte_size': byteSize});
+  }
+
+  Future<Map<String, dynamic>> getMedia(String id) async {
+    return _api.get('/v1/media/$id');
+  }
+
+  /// Local/dev upload: create → complete (bytes counted from file).
+  Future<String> uploadLocalFile(File file, String contentType) async {
+    final created = await createMedia(contentType);
+    final id = created['id'] as String;
+    final size = await file.length();
+    await completeMedia(id, size);
+    return id;
+  }
+
+  Future<void> registerPush(String provider, String token) async {
+    await _api.post('/v1/push/tokens', {
+      'provider': provider,
+      'token': token,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> statusFeed() async {
+    final res = await _api.get('/v1/status');
+    return (res['statuses'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<void> postStatus(String body) async {
+    await _api.post('/v1/status', {'body': body});
+  }
+
+  Future<void> viewStatus(String id) async {
+    await _api.post('/v1/status/$id/view');
+  }
+
+  Future<Map<String, dynamic>> startCall({
+    required String conversationId,
+    required String kind,
+    String sdpOffer = 'relay-offer',
+  }) async {
+    return _api.post('/v1/calls', {
+      'conversation_id': conversationId,
+      'kind': kind,
+      'sdp_offer': sdpOffer,
+    });
+  }
+
+  Future<Map<String, dynamic>> updateCall(
+    String callId, {
+    required String status,
+    String sdpAnswer = '',
+  }) async {
+    return _api.post('/v1/calls/$callId', {
+      'status': status,
+      'sdp_answer': sdpAnswer,
+    });
+  }
+
+  Future<void> putKeyBundle(Map<String, dynamic> bundle) async {
+    await _api.put('/v1/devices/me/keys', bundle);
+  }
+
+  Future<void> putPrekeys(Map<String, String> keys) async {
+    await _api.post('/v1/devices/me/prekeys', {'keys': keys});
+  }
+
+  Future<Map<String, dynamic>> getKeyBundle(String userId) async {
+    return _api.get('/v1/users/$userId/key-bundle');
+  }
+
+  Future<void> blockUser(String userId) async {
+    await _api.post('/v1/blocks', {'user_id': userId});
   }
 }
