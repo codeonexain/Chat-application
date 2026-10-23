@@ -36,11 +36,15 @@ func NewRouter(deps Dependencies) http.Handler {
 	}
 	r.Use(InjectLogger(deps.Logger))
 
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs", http.StatusFound)
+	})
 	r.Get("/healthz", handleLive(deps.Health))
 	r.Get("/readyz", handleReady(deps.Health))
 	r.Get("/v1/meta", handleMeta(APIVersion, deps.Config.AppEnv))
 	r.Get("/openapi.yaml", handleOpenAPI(deps.OpenAPIPath))
 	r.Get("/docs", handleSwaggerUI())
+	r.Get("/docs/", handleSwaggerUI())
 	r.Get("/swagger", handleSwaggerUI())
 
 	if deps.Tickets != nil && deps.Hub != nil && deps.Chat != nil {

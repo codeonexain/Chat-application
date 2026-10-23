@@ -224,7 +224,7 @@ class _AuthScreenState extends State<AuthScreen>
         RelayTextField(
           controller: _signPassword,
           label: 'Password',
-          hint: 'At least 6 characters',
+          hint: 'At least 8 characters',
           obscure: _signObscure,
           textInputAction: TextInputAction.next,
           prefixIcon: Icons.lock_outline,
