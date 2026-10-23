@@ -1,4 +1,6 @@
-package httpapi
+﻿//go:build ignore
+
+package deferred
 
 import (
 	"context"
@@ -97,3 +99,5 @@ func writePump(conn *websocket.Conn, client *realtime.Client) {
 		}
 	}
 }
+
+

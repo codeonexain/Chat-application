@@ -1,51 +1,68 @@
 package httpapi
 
 import (
-	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
-	"github.com/relay/chat/internal/realtime"
+	"github.com/relay/chat/internal/config"
+	"github.com/relay/chat/internal/platform/health"
+	"github.com/relay/chat/internal/platform/ratelimit"
 	"github.com/relay/chat/internal/service"
 )
 
+const APIVersion = "0.2.0"
+
 type Dependencies struct {
-	Auth   *service.AuthService
-	Chat   *service.ChatService
-	Hub    *realtime.Hub
-	Presence *realtime.PresenceStore
-	WSOrigin string
+	Config      config.Config
+	Logger      *slog.Logger
+	Health      *health.Registry
+	Limiter     *ratelimit.Limiter
+	OpenAPIPath string
+	Auth        *service.AuthService
+	Account     *service.AccountService
 }
 
 func NewRouter(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
+	for _, mw := range MiddlewareStack(deps.Config, deps.Logger, deps.Limiter) {
+		r.Use(mw)
+	}
+	r.Use(InjectLogger(deps.Logger))
 
-	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
+	r.Get("/healthz", handleLive(deps.Health))
+	r.Get("/readyz", handleReady(deps.Health))
+	r.Get("/v1/meta", handleMeta(APIVersion, deps.Config.AppEnv))
+	r.Get("/openapi.yaml", handleOpenAPI(deps.OpenAPIPath))
+	r.Get("/docs", handleSwaggerUI())
+	r.Get("/swagger", handleSwaggerUI())
 
-	r.Route("/v1", func(r chi.Router) {
-		r.Post("/auth/signup", handleSignUp(deps.Auth))
-		r.Post("/auth/signin", handleSignIn(deps.Auth))
-		r.Get("/conversations/{id}/messages", handleListMessages(deps.Chat))
-		r.Post("/conversations/{id}/messages", handleSendMessage(deps.Chat))
-	})
+	if deps.Auth != nil && deps.Account != nil {
+		r.Route("/v1", func(r chi.Router) {
+			r.Post("/auth/signup", handleSignUp(deps.Auth))
+			r.Post("/auth/signin", handleSignIn(deps.Auth))
+			r.Post("/auth/token/refresh", handleRefresh(deps.Auth))
 
-	r.Get("/ws", handleWebSocket(deps.Hub, deps.Presence, deps.WSOrigin))
+			r.Group(func(r chi.Router) {
+				r.Use(RequireAuth(deps.Auth))
+				r.Post("/auth/logout", handleLogout(deps.Auth))
+				r.Post("/auth/logout-all", handleLogoutAll(deps.Auth))
+				r.Delete("/account", handleDeleteAccount(deps.Auth))
+
+				r.Get("/me/profile", handleGetProfile(deps.Account))
+				r.Patch("/me/profile", handlePatchProfile(deps.Account))
+				r.Get("/me/privacy", handleGetPrivacy(deps.Account))
+				r.Patch("/me/privacy", handlePatchPrivacy(deps.Account))
+
+				r.Get("/devices", handleListDevices(deps.Account))
+				r.Delete("/devices/{id}", handleRevokeDevice(deps.Account))
+
+				r.Get("/blocks", handleListBlocks(deps.Account))
+				r.Post("/blocks", handleBlock(deps.Account))
+				r.Delete("/blocks/{userId}", handleUnblock(deps.Account))
+			})
+		})
+	}
+
 	return r
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }

@@ -1,0 +1,37 @@
+---
+description: Relay backend definition of done, tests, security, self-review
+globs:
+  - backend/**/*
+alwaysApply: false
+---
+
+# Relay backend rules
+
+## Definition of done (every phase)
+- No stubs / dead endpoints for in-scope work
+- Migrations forward + down notes; tested from empty
+- Named tests for each listed edge case
+- Integration tests against real Postgres/Redis when the phase touches them
+- Security: authz on routes, validation, rate limits, no secrets/PII in logs
+- Observability: structured logs, metrics hooks, runbook notes in docs/phase-N.md
+- Docs updated (OpenAPI, ADR if decision changed)
+- Hostile self-review: list top bugs/abuse paths and the test covering each
+
+## Test quality
+- Prefer tests that can fail for real regressions
+- Do not mock the unit under test
+- Do not assert on source text
+- Do not “fix” tests by weakening assertions
+- Never call real SMS/push/payment providers from tests
+
+## Security checklist
+- Validate all inputs at the boundary
+- Fail closed on missing auth
+- Timeouts on every external call
+- Idempotency for retried writes
+- Paginate all lists with a max page size
+
+## Stack decisions (locked)
+- Go backend (not Node)
+- Auth Phase 1 = email + password
+- E2EE server never stores/logs plaintext message bodies

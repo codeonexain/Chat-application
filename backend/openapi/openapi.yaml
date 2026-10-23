@@ -1,0 +1,414 @@
+openapi: 3.0.3
+info:
+  title: Relay API
+  version: 0.2.0
+  description: |
+    Relay chat backend. Phase 1 adds email/password auth, devices, profile, privacy, and blocks.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: system
+  - name: auth
+  - name: account
+  - name: devices
+  - name: blocks
+paths:
+  /healthz:
+    get:
+      tags: [system]
+      summary: Liveness
+      operationId: getHealthz
+      responses:
+        "200":
+          description: Alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /readyz:
+    get:
+      tags: [system]
+      summary: Readiness
+      operationId: getReadyz
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+        "503":
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /v1/meta:
+    get:
+      tags: [system]
+      summary: Service metadata
+      operationId: getMeta
+      responses:
+        "200":
+          description: Metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service: { type: string }
+                  version: { type: string }
+                  env: { type: string }
+                  phase: { type: string }
+  /openapi.yaml:
+    get:
+      tags: [system]
+      summary: OpenAPI document
+      operationId: getOpenAPI
+      responses:
+        "200":
+          description: YAML spec
+  /docs:
+    get:
+      tags: [system]
+      summary: Swagger UI
+      operationId: getDocs
+      responses:
+        "200":
+          description: HTML Swagger UI
+  /v1/auth/signup:
+    post:
+      tags: [auth]
+      summary: Register with email and password
+      operationId: signUp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthRequest"
+      responses:
+        "201":
+          description: Created session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /v1/auth/signin:
+    post:
+      tags: [auth]
+      summary: Sign in
+      operationId: signIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthRequest"
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResult"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /v1/auth/token/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate refresh token
+      operationId: refreshToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: New session tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResult"
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Logout current device
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Logged out
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/auth/logout-all:
+    post:
+      tags: [auth]
+      summary: Logout all devices
+      operationId: logoutAll
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: All sessions revoked
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/account:
+    delete:
+      tags: [account]
+      summary: Schedule account deletion (grace period)
+      operationId: deleteAccount
+      security:
+        - bearerAuth: []
+      responses:
+        "202":
+          description: Pending deletion
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/me/profile:
+    get:
+      tags: [account]
+      summary: Get profile
+      operationId: getProfile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+    patch:
+      tags: [account]
+      summary: Update profile
+      operationId: patchProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name: { type: string }
+                about: { type: string }
+                avatar_url: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+  /v1/me/privacy:
+    get:
+      tags: [account]
+      summary: Get privacy settings
+      operationId: getPrivacy
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Privacy settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrivacySettings"
+    patch:
+      tags: [account]
+      summary: Update privacy settings
+      operationId: patchPrivacy
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrivacySettings"
+      responses:
+        "200":
+          description: Updated settings
+  /v1/devices:
+    get:
+      tags: [devices]
+      summary: List active devices
+      operationId: listDevices
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Devices
+  /v1/devices/{id}:
+    delete:
+      tags: [devices]
+      summary: Revoke a device
+      operationId: revokeDevice
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Revoked
+        "404":
+          $ref: "#/components/responses/Error"
+  /v1/blocks:
+    get:
+      tags: [blocks]
+      summary: List blocked users
+      operationId: listBlocks
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Blocks
+    post:
+      tags: [blocks]
+      summary: Block a user
+      operationId: blockUser
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Blocked
+  /v1/blocks/{userId}:
+    delete:
+      tags: [blocks]
+      summary: Unblock a user
+      operationId: unblockUser
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Unblocked
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status: { type: string }
+        checks:
+          type: object
+          additionalProperties: { type: string }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+            details:
+              type: object
+              additionalProperties: true
+    AuthRequest:
+      type: object
+      required: [email, password]
+      properties:
+        name: { type: string, description: Required for signup }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+        platform: { type: string }
+        device_name: { type: string }
+        app_version: { type: string }
+    TokenPair:
+      type: object
+      properties:
+        access_token: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        refresh_token: { type: string }
+        refresh_expires_at: { type: string, format: date-time }
+        token_type: { type: string }
+    SessionResult:
+      type: object
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        device: { $ref: "#/components/schemas/Device" }
+        tokens: { $ref: "#/components/schemas/TokenPair" }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        display_name: { type: string }
+        bio: { type: string }
+        status: { type: string }
+        locale: { type: string }
+        timezone: { type: string }
+        created_at: { type: string, format: date-time }
+    Device:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        platform: { type: string }
+        device_name: { type: string }
+        app_version: { type: string }
+        status: { type: string }
+        last_seen_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    Profile:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        display_name: { type: string }
+        about: { type: string }
+        avatar_url: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time }
+    PrivacySettings:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        last_seen_visibility: { type: string, enum: [everyone, contacts, nobody] }
+        read_receipts_enabled: { type: boolean }
+        profile_photo_visibility: { type: string, enum: [everyone, contacts, nobody] }
+        add_permission: { type: string, enum: [everyone, contacts] }
+        updated_at: { type: string, format: date-time }

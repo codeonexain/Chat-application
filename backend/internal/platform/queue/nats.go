@@ -69,3 +69,5 @@ func (b *Bus) Close() {
 		b.nc.Drain()
 	}
 }
+
+func (b *Bus) Conn() *nats.Conn { return b.nc }

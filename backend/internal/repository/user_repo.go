@@ -2,7 +2,10 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/relay/chat/internal/domain"
 )
@@ -17,26 +20,51 @@ func NewUserRepo(db *pgxpool.Pool) *UserRepo {
 
 func (r *UserRepo) Create(ctx context.Context, u domain.User) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO users (id, email, display_name, password_hash, bio, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, u.ID, u.Email, u.DisplayName, u.PasswordHash, u.Bio, u.CreatedAt)
+		INSERT INTO users (id, email, display_name, password_hash, bio, status, locale, timezone, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	`, u.ID, u.Email, u.DisplayName, u.PasswordHash, u.Bio, u.Status, u.Locale, u.Timezone, u.CreatedAt)
 	return err
 }
 
 func (r *UserRepo) ByEmail(ctx context.Context, email string) (domain.User, error) {
-	var u domain.User
-	err := r.db.QueryRow(ctx, `
-		SELECT id, email, display_name, password_hash, bio, created_at
+	return r.scanOne(ctx, `
+		SELECT id, email, display_name, password_hash, bio, status, locale, timezone, created_at, deleted_at, deletion_grace_until
 		FROM users WHERE email = $1
-	`, email).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Bio, &u.CreatedAt)
-	return u, err
+	`, email)
 }
 
 func (r *UserRepo) ByID(ctx context.Context, id string) (domain.User, error) {
-	var u domain.User
-	err := r.db.QueryRow(ctx, `
-		SELECT id, email, display_name, password_hash, bio, created_at
+	return r.scanOne(ctx, `
+		SELECT id, email, display_name, password_hash, bio, status, locale, timezone, created_at, deleted_at, deletion_grace_until
 		FROM users WHERE id = $1
-	`, id).Scan(&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Bio, &u.CreatedAt)
+	`, id)
+}
+
+func (r *UserRepo) UpdateDisplayName(ctx context.Context, userID, name string) error {
+	_, err := r.db.Exec(ctx, `UPDATE users SET display_name = $2 WHERE id = $1`, userID, name)
+	return err
+}
+
+func (r *UserRepo) ScheduleDeletion(ctx context.Context, userID string, graceUntil time.Time) error {
+	now := time.Now().UTC()
+	_, err := r.db.Exec(ctx, `
+		UPDATE users
+		SET status = 'pending_deletion', deleted_at = $2, deletion_grace_until = $3
+		WHERE id = $1
+	`, userID, now, graceUntil)
+	return err
+}
+
+func (r *UserRepo) scanOne(ctx context.Context, q string, arg any) (domain.User, error) {
+	var u domain.User
+	var status string
+	err := r.db.QueryRow(ctx, q, arg).Scan(
+		&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Bio, &status,
+		&u.Locale, &u.Timezone, &u.CreatedAt, &u.DeletedAt, &u.DeletionGraceUntil,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, err
+	}
+	u.Status = domain.UserStatus(status)
 	return u, err
 }

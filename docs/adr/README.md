@@ -10,5 +10,6 @@
 | [0006](./0006-storage-partitioning.md) | Storage partitioning |
 | [0007](./0007-multi-device-model.md) | Multi-device model |
 | [0008](./0008-plaintext-features-with-e2ee.md) | Plaintext features under E2EE |
+| [0009](./0009-go-stack-and-email-auth.md) | Go stack + email/password auth |
 
 Parent plan: [../PLAN.md](../PLAN.md)

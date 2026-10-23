@@ -397,13 +397,13 @@ Effort estimates assume **one senior-equivalent engineer-day = 1 d**. Adjust for
 ---
 
 ### Phase 1 — Identity, auth, devices  
-**Goal:** Phone OTP (+ optional email), sessions, devices, profile, privacy, blocks, deletion grace.  
-**In:** OTP provider interface + fake; access/refresh; device registration; logout/logout-all; profile; privacy; blocks; deletion job stub scheduled.  
-**Out:** messaging, E2EE key exchange (store device row only; key bundle endpoints stubbed closed until P3 **or** minimal placeholder tables — prefer closed).  
-**Edge cases:** OTP brute force/enumeration; resend abuse; expired/replayed codes; number recycling; concurrent login; refresh race; stolen refresh reuse; banned user with valid token; unicode names; oversize photos; SIM swap notes; rate limits.  
-**Tests:** Testcontainers auth flows; refresh reuse; concurrency on refresh; enumeration-resistant responses.  
-**Observability:** auth success/fail metrics; OTP provider latency.  
-**Estimate:** **14–20 d**
+**Goal:** Email + password signup/login, sessions, devices, profile, privacy, blocks, deletion grace.  
+**In:** register/login; password hashing (argon2id); short-lived access + rotating refresh (reuse detection); device registration; logout/logout-all; profile; privacy; blocks; deletion job stub scheduled. Optional phone OTP interface reserved for later.  
+**Out:** messaging, E2EE key exchange (closed until P3).  
+**Edge cases:** credential stuffing; email enumeration resistance; weak passwords; concurrent login; refresh race; stolen refresh reuse; banned user with valid token; unicode names; oversize photos; rate limits per IP/email/device.  
+**Tests:** Postgres-backed auth flows; refresh reuse; concurrency on refresh; constant-ish error responses for unknown emails.  
+**Observability:** auth success/fail metrics.  
+**Estimate:** **12–18 d**
 
 ---
 

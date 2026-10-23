@@ -2,69 +2,302 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/relay/chat/internal/domain"
+	"github.com/relay/chat/internal/platform/password"
+	"github.com/relay/chat/internal/platform/token"
 	"github.com/relay/chat/internal/repository"
 )
 
 var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
 	ErrEmailTaken         = errors.New("email already registered")
+	ErrValidation         = errors.New("validation failed")
+	ErrUnauthorized       = errors.New("unauthorized")
+	ErrForbidden          = errors.New("forbidden")
+	ErrNotFound           = errors.New("not found")
+	ErrAccountDisabled    = errors.New("account disabled")
 )
 
+var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+
+type AuthConfig struct {
+	JWTSecret            string
+	AccessTTL            time.Duration
+	RefreshTTL           time.Duration
+	DeletionGrace        time.Duration
+}
+
+type TokenPair struct {
+	AccessToken      string    `json:"access_token"`
+	AccessExpiresAt  time.Time `json:"access_expires_at"`
+	RefreshToken     string    `json:"refresh_token"`
+	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+	TokenType        string    `json:"token_type"`
+}
+
+type SessionResult struct {
+	User   domain.User   `json:"user"`
+	Device domain.Device `json:"device"`
+	Tokens TokenPair     `json:"tokens"`
+}
+
+type DeviceInput struct {
+	Platform   string
+	DeviceName string
+	AppVersion string
+}
+
 type AuthService struct {
-	users  *repository.UserRepo
-	secret string
+	users    *repository.UserRepo
+	devices  *repository.DeviceRepo
+	refresh  *repository.RefreshRepo
+	profiles *repository.ProfileRepo
+	privacy  *repository.PrivacyRepo
+	erasure  *repository.ErasureRepo
+	cfg      AuthConfig
 }
 
-func NewAuthService(users *repository.UserRepo, secret string) *AuthService {
-	return &AuthService{users: users, secret: secret}
+func NewAuthService(
+	users *repository.UserRepo,
+	devices *repository.DeviceRepo,
+	refresh *repository.RefreshRepo,
+	profiles *repository.ProfileRepo,
+	privacy *repository.PrivacyRepo,
+	erasure *repository.ErasureRepo,
+	cfg AuthConfig,
+) *AuthService {
+	return &AuthService{
+		users: users, devices: devices, refresh: refresh,
+		profiles: profiles, privacy: privacy, erasure: erasure, cfg: cfg,
+	}
 }
 
-func (s *AuthService) SignUp(ctx context.Context, name, email, password string) (domain.User, error) {
+func (s *AuthService) SignUp(ctx context.Context, name, email, pass string, dev DeviceInput) (SessionResult, error) {
 	email = strings.TrimSpace(strings.ToLower(email))
 	name = strings.TrimSpace(name)
-	if len(name) < 2 || !strings.Contains(email, "@") || len(password) < 6 {
-		return domain.User{}, ErrInvalidCredentials
+	if err := validateSignup(name, email, pass); err != nil {
+		return SessionResult{}, err
 	}
 
 	if _, err := s.users.ByEmail(ctx, email); err == nil {
-		return domain.User{}, ErrEmailTaken
+		return SessionResult{}, ErrEmailTaken
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return SessionResult{}, err
 	}
 
+	hash, err := password.Hash(pass)
+	if err != nil {
+		return SessionResult{}, err
+	}
+
+	now := time.Now().UTC()
 	user := domain.User{
-		ID:           uuid.NewString(),
-		Email:        email,
-		DisplayName:  name,
-		PasswordHash: hashPassword(password, s.secret),
-		Bio:          "New on Relay",
-		CreatedAt:    time.Now().UTC(),
+		ID: uuid.NewString(), Email: email, DisplayName: name,
+		PasswordHash: hash, Bio: "", Status: domain.UserActive,
+		Locale: "en", Timezone: "UTC", CreatedAt: now,
 	}
 	if err := s.users.Create(ctx, user); err != nil {
-		return domain.User{}, err
+		return SessionResult{}, err
 	}
-	return user, nil
+	_ = s.profiles.Upsert(ctx, domain.Profile{
+		UserID: user.ID, DisplayName: name, About: "", UpdatedAt: now,
+	})
+	_ = s.privacy.EnsureDefault(ctx, user.ID)
+
+	return s.issueSession(ctx, user, dev)
 }
 
-func (s *AuthService) SignIn(ctx context.Context, email, password string) (domain.User, error) {
+func (s *AuthService) SignIn(ctx context.Context, email, pass string, dev DeviceInput) (SessionResult, error) {
 	email = strings.TrimSpace(strings.ToLower(email))
+	if email == "" || pass == "" {
+		return SessionResult{}, ErrInvalidCredentials
+	}
 	user, err := s.users.ByEmail(ctx, email)
 	if err != nil {
-		return domain.User{}, ErrInvalidCredentials
+		// enumeration-resistant
+		_, _ = password.Hash(pass)
+		return SessionResult{}, ErrInvalidCredentials
 	}
-	if user.PasswordHash != hashPassword(password, s.secret) {
-		return domain.User{}, ErrInvalidCredentials
+	ok, err := password.Verify(pass, user.PasswordHash)
+	if err != nil || !ok {
+		return SessionResult{}, ErrInvalidCredentials
 	}
+	if user.Status == domain.UserBanned || user.Status == domain.UserDeleted {
+		return SessionResult{}, ErrAccountDisabled
+	}
+	if user.Status == domain.UserPendingDeletion {
+		return SessionResult{}, ErrAccountDisabled
+	}
+	return s.issueSession(ctx, user, dev)
+}
+
+func (s *AuthService) Refresh(ctx context.Context, refreshPlain string) (SessionResult, error) {
+	if refreshPlain == "" {
+		return SessionResult{}, ErrUnauthorized
+	}
+	hash := token.HashRefresh(refreshPlain)
+	existing, err := s.refresh.ByHash(ctx, hash)
+	if err != nil {
+		return SessionResult{}, ErrUnauthorized
+	}
+
+	// Reuse of a revoked/rotated token → revoke family.
+	if existing.RevokedAt != nil {
+		_ = s.refresh.RevokeFamily(ctx, existing.FamilyID)
+		return SessionResult{}, ErrUnauthorized
+	}
+	if time.Now().UTC().After(existing.ExpiresAt) {
+		return SessionResult{}, ErrUnauthorized
+	}
+
+	user, err := s.users.ByID(ctx, existing.UserID)
+	if err != nil {
+		return SessionResult{}, ErrUnauthorized
+	}
+	if user.Status != domain.UserActive {
+		return SessionResult{}, ErrAccountDisabled
+	}
+	device, err := s.devices.ByID(ctx, existing.DeviceID)
+	if err != nil || device.Status != "active" {
+		return SessionResult{}, ErrUnauthorized
+	}
+
+	access, accessExp, err := token.IssueAccess(s.cfg.JWTSecret, user.ID, device.ID, s.cfg.AccessTTL)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	plain, err := token.NewRefreshPlaintext()
+	if err != nil {
+		return SessionResult{}, err
+	}
+	newID := uuid.NewString()
+	refreshExp := time.Now().UTC().Add(s.cfg.RefreshTTL)
+	if err := s.refresh.Create(ctx, domain.RefreshToken{
+		ID: newID, UserID: user.ID, DeviceID: device.ID, FamilyID: existing.FamilyID,
+		TokenHash: token.HashRefresh(plain), ExpiresAt: refreshExp, CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		return SessionResult{}, err
+	}
+	if err := s.refresh.MarkReplaced(ctx, existing.ID, newID); err != nil {
+		return SessionResult{}, err
+	}
+	_ = s.devices.Touch(ctx, device.ID)
+
+	user.PasswordHash = ""
+	return SessionResult{
+		User: user, Device: device,
+		Tokens: TokenPair{
+			AccessToken: access, AccessExpiresAt: accessExp,
+			RefreshToken: plain, RefreshExpiresAt: refreshExp, TokenType: "Bearer",
+		},
+	}, nil
+}
+
+func (s *AuthService) Logout(ctx context.Context, userID, deviceID string) error {
+	_ = s.refresh.RevokeDevice(ctx, deviceID)
+	return s.devices.Revoke(ctx, deviceID, userID)
+}
+
+func (s *AuthService) LogoutAll(ctx context.Context, userID string) error {
+	_ = s.refresh.RevokeUser(ctx, userID)
+	return s.devices.RevokeAll(ctx, userID)
+}
+
+func (s *AuthService) DeleteAccount(ctx context.Context, userID string) error {
+	graceUntil := time.Now().UTC().Add(s.cfg.DeletionGrace)
+	if err := s.users.ScheduleDeletion(ctx, userID, graceUntil); err != nil {
+		return err
+	}
+	_ = s.erasure.Schedule(ctx, userID, graceUntil)
+	_ = s.refresh.RevokeUser(ctx, userID)
+	_ = s.devices.RevokeAll(ctx, userID)
+	return nil
+}
+
+func (s *AuthService) ParseAccess(raw string) (token.AccessClaims, error) {
+	return token.ParseAccess(s.cfg.JWTSecret, raw)
+}
+
+func (s *AuthService) RequireActiveUser(ctx context.Context, userID string) (domain.User, error) {
+	user, err := s.users.ByID(ctx, userID)
+	if err != nil {
+		return domain.User{}, ErrUnauthorized
+	}
+	if user.Status != domain.UserActive {
+		return domain.User{}, ErrAccountDisabled
+	}
+	user.PasswordHash = ""
 	return user, nil
 }
 
-func hashPassword(password, secret string) string {
-	sum := sha256.Sum256([]byte(secret + "::" + password))
-	return hex.EncodeToString(sum[:])
+func (s *AuthService) issueSession(ctx context.Context, user domain.User, dev DeviceInput) (SessionResult, error) {
+	now := time.Now().UTC()
+	device := domain.Device{
+		ID: uuid.NewString(), UserID: user.ID,
+		Platform: normalize(dev.Platform, "unknown"),
+		DeviceName: normalize(dev.DeviceName, "Device"),
+		AppVersion: strings.TrimSpace(dev.AppVersion),
+		Status: "active", LastSeenAt: now, CreatedAt: now,
+	}
+	if utf8.RuneCountInString(device.DeviceName) > 64 {
+		return SessionResult{}, ErrValidation
+	}
+	if err := s.devices.Create(ctx, device); err != nil {
+		return SessionResult{}, err
+	}
+
+	access, accessExp, err := token.IssueAccess(s.cfg.JWTSecret, user.ID, device.ID, s.cfg.AccessTTL)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	plain, err := token.NewRefreshPlaintext()
+	if err != nil {
+		return SessionResult{}, err
+	}
+	refreshExp := now.Add(s.cfg.RefreshTTL)
+	familyID := uuid.NewString()
+	if err := s.refresh.Create(ctx, domain.RefreshToken{
+		ID: uuid.NewString(), UserID: user.ID, DeviceID: device.ID, FamilyID: familyID,
+		TokenHash: token.HashRefresh(plain), ExpiresAt: refreshExp, CreatedAt: now,
+	}); err != nil {
+		return SessionResult{}, err
+	}
+
+	user.PasswordHash = ""
+	return SessionResult{
+		User: user, Device: device,
+		Tokens: TokenPair{
+			AccessToken: access, AccessExpiresAt: accessExp,
+			RefreshToken: plain, RefreshExpiresAt: refreshExp, TokenType: "Bearer",
+		},
+	}, nil
+}
+
+func validateSignup(name, email, pass string) error {
+	if utf8.RuneCountInString(name) < 2 || utf8.RuneCountInString(name) > 80 {
+		return ErrValidation
+	}
+	if !emailRe.MatchString(email) || len(email) > 254 {
+		return ErrValidation
+	}
+	if len(pass) < 8 || len(pass) > 128 {
+		return ErrValidation
+	}
+	return nil
+}
+
+func normalize(v, fallback string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return fallback
+	}
+	return v
 }

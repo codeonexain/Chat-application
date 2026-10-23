@@ -1,36 +1,6 @@
-# Relay Backend
+# Relay Backend (Go)
 
-Go API for Relay chat.
-
-| Piece | Role |
-|---|---|
-| PostgreSQL | durable users, conversations, messages |
-| Redis | live presence / typing / ephemeral state |
-| NATS JetStream | background jobs (delivery hooks, push, indexing) |
-| WebSockets | realtime fan-out to connected clients |
-
-## Layout
-
-```
-backend/
-  cmd/
-    api/        HTTP + WebSocket server
-    worker/     NATS consumers
-    migrate/    applies SQL migrations
-  internal/
-    config/
-    domain/
-    httpapi/    routes + handlers + ws
-    platform/
-      postgres/
-      redis/
-      queue/    NATS
-    realtime/   hub + presence
-    repository/
-    service/
-  migrations/
-  docker-compose.yml
-```
+Phase 0 foundations are live. Auth (email/password) is Phase 1.
 
 ## Quick start
 
@@ -39,10 +9,31 @@ cp .env.example .env
 docker compose up -d
 go mod tidy
 go run ./cmd/migrate
+go run ./cmd/seed
 go run ./cmd/api
-# other terminal
-go run ./cmd/worker
 ```
 
-- Health: `GET http://localhost:8080/healthz`
-- WebSocket: `ws://localhost:8080/ws?user_id=<uuid>`
+| Endpoint | Purpose |
+|---|---|
+| `GET /healthz` | liveness |
+| `GET /readyz` | readiness (postgres, redis, nats, minio) |
+| `GET /v1/meta` | version / phase |
+| `GET /openapi.yaml` | OpenAPI spec |
+
+## Layout
+
+```
+cmd/api|worker|migrate|seed
+internal/config|httpapi|domain|repository|service
+internal/platform/{postgres,redis,queue,logx,apperr,health,ratelimit,migrate}
+openapi/
+migrations/
+```
+
+## Tests
+
+```bash
+go test ./...
+# with compose up:
+make test-integration
+```

@@ -2,20 +2,25 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go"
+	"github.com/redis/go-redis/v9"
 	"github.com/relay/chat/internal/config"
 	"github.com/relay/chat/internal/httpapi"
+	"github.com/relay/chat/internal/platform/health"
+	"github.com/relay/chat/internal/platform/logx"
 	"github.com/relay/chat/internal/platform/postgres"
 	"github.com/relay/chat/internal/platform/queue"
+	"github.com/relay/chat/internal/platform/ratelimit"
 	redisx "github.com/relay/chat/internal/platform/redis"
-	"github.com/relay/chat/internal/realtime"
 	"github.com/relay/chat/internal/repository"
 	"github.com/relay/chat/internal/service"
 )
@@ -25,63 +30,142 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-
+	logger := logx.New(cfg.LogLevel)
 	ctx := context.Background()
 
 	db, err := postgres.Connect(ctx, cfg.PostgresDSN)
 	if err != nil {
-		log.Fatalf("postgres: %v", err)
+		logger.Error("postgres connect failed", "err", err)
+		os.Exit(1)
 	}
 	defer db.Close()
 
-	rdb, err := redisx.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
-	if err != nil {
-		log.Fatalf("redis: %v", err)
+	var rdb *redis.Client
+	if cfg.RequireRedis {
+		rdb, err = redisx.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+		if err != nil {
+			logger.Error("redis connect failed", "err", err)
+			os.Exit(1)
+		}
+		defer rdb.Close()
+	} else {
+		rdb, err = redisx.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+		if err != nil {
+			logger.Warn("redis unavailable (optional)", "err", err)
+			rdb = nil
+		} else {
+			defer rdb.Close()
+		}
 	}
-	defer rdb.Close()
 
-	bus, err := queue.Connect(cfg.NATSURL)
-	if err != nil {
-		log.Fatalf("nats: %v", err)
+	var bus *queue.Bus
+	if cfg.RequireNATS {
+		bus, err = queue.Connect(cfg.NATSURL)
+		if err != nil {
+			logger.Error("nats connect failed", "err", err)
+			os.Exit(1)
+		}
+		defer bus.Close()
+	} else {
+		bus, err = queue.Connect(cfg.NATSURL)
+		if err != nil {
+			logger.Warn("nats unavailable (optional)", "err", err)
+			bus = nil
+		} else {
+			defer bus.Close()
+		}
 	}
-	defer bus.Close()
 
-	hub := realtime.NewHub()
-	go hub.Run()
-	presence := realtime.NewPresenceStore(rdb)
+	reg := health.NewRegistry(cfg.ReadinessTimeout)
+	reg.Register("postgres", func(c context.Context) error { return db.Ping(c) })
+	if rdb != nil {
+		client := rdb
+		reg.Register("redis", func(c context.Context) error { return client.Ping(c).Err() })
+	}
+	if bus != nil {
+		b := bus
+		reg.Register("nats", func(c context.Context) error {
+			if b.Conn() == nil || b.Conn().Status() != nats.CONNECTED {
+				return errors.New("nats disconnected")
+			}
+			return nil
+		})
+	}
+	if cfg.RequireMinio {
+		reg.Register("minio", func(c context.Context) error { return pingMinio(c, cfg) })
+	} else if err := pingMinio(ctx, cfg); err != nil {
+		logger.Warn("minio unavailable (optional)", "err", err)
+	} else {
+		reg.Register("minio", func(c context.Context) error { return pingMinio(c, cfg) })
+	}
 
 	users := repository.NewUserRepo(db)
-	messages := repository.NewMessageRepo(db)
-	authSvc := service.NewAuthService(users, cfg.JWTSecret)
-	chatSvc := service.NewChatService(messages, hub, bus)
+	devices := repository.NewDeviceRepo(db)
+	refresh := repository.NewRefreshRepo(db)
+	profiles := repository.NewProfileRepo(db)
+	privacy := repository.NewPrivacyRepo(db)
+	blocks := repository.NewBlockRepo(db)
+	erasure := repository.NewErasureRepo(db)
+
+	authSvc := service.NewAuthService(users, devices, refresh, profiles, privacy, erasure, service.AuthConfig{
+		JWTSecret:     cfg.JWTSecret,
+		AccessTTL:     cfg.AccessTokenTTL,
+		RefreshTTL:    cfg.RefreshTokenTTL,
+		DeletionGrace: cfg.AccountDeletionGrace,
+	})
+	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
+
+	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
+	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		Auth:       authSvc,
-		Chat:       chatSvc,
-		Hub:        hub,
-		Presence:   presence,
-		WSOrigin:   cfg.WSAllowOrigin,
+		Config:      cfg,
+		Logger:      logger,
+		Health:      reg,
+		Limiter:     limiter,
+		OpenAPIPath: openAPI,
+		Auth:        authSvc,
+		Account:     accountSvc,
 	})
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
-		slog.Info("api listening", "addr", cfg.HTTPAddr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+		logger.Info("api listening", "addr", cfg.HTTPAddr, "env", cfg.AppEnv, "phase", 1)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("listen failed", "err", err)
+			os.Exit(1)
 		}
 	}()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	<-stop
+	sig := <-stop
+	logger.Info("shutdown signal", "signal", sig.String())
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	reg.SetDraining(true)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	_ = server.Shutdown(shutdownCtx)
-	slog.Info("api stopped")
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		logger.Error("graceful shutdown failed", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("api stopped")
+}
+
+func findRepoRoot() string {
+	if _, err := os.Stat("openapi/openapi.yaml"); err == nil {
+		return "."
+	}
+	if _, err := os.Stat("backend/openapi/openapi.yaml"); err == nil {
+		return "backend"
+	}
+	return "."
 }

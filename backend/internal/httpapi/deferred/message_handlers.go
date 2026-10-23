@@ -1,4 +1,6 @@
-package httpapi
+﻿//go:build ignore
+
+package deferred
 
 import (
 	"encoding/json"
@@ -46,3 +48,5 @@ func handleSendMessage(chat *service.ChatService) http.HandlerFunc {
 		writeJSON(w, http.StatusCreated, msg)
 	}
 }
+
+

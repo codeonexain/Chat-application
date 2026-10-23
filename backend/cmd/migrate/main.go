@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/relay/chat/internal/config"
+	"github.com/relay/chat/internal/platform/migrate"
 	"github.com/relay/chat/internal/platform/postgres"
 )
 
@@ -16,7 +17,7 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	pool, err := postgres.Connect(ctx, cfg.PostgresDSN)
@@ -25,13 +26,12 @@ func main() {
 	}
 	defer pool.Close()
 
-	sqlBytes, err := os.ReadFile("migrations/001_init.sql")
-	if err != nil {
-		log.Fatalf("read migration: %v", err)
+	dir := "migrations"
+	if len(os.Args) > 1 {
+		dir = os.Args[1]
 	}
-
-	if _, err := pool.Exec(ctx, string(sqlBytes)); err != nil {
-		log.Fatalf("apply migration: %v", err)
+	if err := migrate.Up(ctx, pool, dir); err != nil {
+		log.Fatalf("migrate: %v", err)
 	}
 	log.Println("migrations applied")
 }
