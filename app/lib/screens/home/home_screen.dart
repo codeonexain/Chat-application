@@ -1,0 +1,182 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../state/auth_controller.dart';
+import '../../state/chat_controller.dart';
+import '../../widgets/atmosphere_background.dart';
+import '../../widgets/avatar_chip.dart';
+import '../../widgets/brand_mark.dart';
+import '../../widgets/conversation_tile.dart';
+import '../../widgets/empty_state.dart';
+import '../chat/chat_screen.dart';
+import '../chat/new_chat_screen.dart';
+import '../profile/profile_screen.dart';
+import '../settings/settings_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    final chat = context.watch<ChatController>();
+    final user = auth.user;
+
+    if (user == null) {
+      return const Scaffold(body: Center(child: Text('Signed out')));
+    }
+
+    final filtered = chat.conversations.where((c) {
+      if (_query.isEmpty) return true;
+      final q = _query.toLowerCase();
+      return c.title.toLowerCase().contains(q) ||
+          c.lastMessage.toLowerCase().contains(q);
+    }).toList();
+
+    return Scaffold(
+      body: AtmosphereBackground(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+                child: Row(
+                  children: [
+                    const BrandMark(size: 40, compact: true),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Settings',
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SettingsScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.tune_rounded),
+                    ),
+                    GestureDetector(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const ProfileScreen(),
+                          ),
+                        );
+                      },
+                      child: AvatarChip(
+                        label: user.initials,
+                        hue: 18,
+                        size: 42,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                child: Text(
+                  'Inbox',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Text(
+                  '${filtered.length} conversation${filtered.length == 1 ? '' : 's'}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: AppColors.mute,
+                      ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: TextField(
+                  onChanged: (v) => setState(() => _query = v.trim()),
+                  decoration: InputDecoration(
+                    hintText: 'Search people or messages',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    filled: true,
+                    fillColor: AppColors.surface.withValues(alpha: 0.9),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: filtered.isEmpty
+                    ? EmptyState(
+                        title: _query.isEmpty
+                            ? 'No conversations yet'
+                            : 'Nothing matches',
+                        body: _query.isEmpty
+                            ? 'Start a thread with someone from your directory.'
+                            : 'Try a different name or phrase.',
+                        actionLabel: _query.isEmpty ? 'New chat' : null,
+                        onAction: _query.isEmpty ? _openNewChat : null,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 100),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 2),
+                        itemBuilder: (context, index) {
+                          final conversation = filtered[index];
+                          return TweenAnimationBuilder<double>(
+                            tween: Tween(begin: 0, end: 1),
+                            duration: Duration(milliseconds: 280 + index * 40),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, value, child) => Opacity(
+                              opacity: value,
+                              child: Transform.translate(
+                                offset: Offset(0, 12 * (1 - value)),
+                                child: child,
+                              ),
+                            ),
+                            child: ConversationTile(
+                              conversation: conversation,
+                              onTap: () async {
+                                await chat.openConversation(
+                                  conversation.id,
+                                  user.id,
+                                );
+                                if (!context.mounted) return;
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ChatScreen(
+                                      conversation: conversation,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openNewChat,
+        backgroundColor: AppColors.ink,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.edit_outlined),
+        label: const Text('New chat'),
+      ),
+    );
+  }
+
+  Future<void> _openNewChat() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const NewChatScreen()),
+    );
+  }
+}

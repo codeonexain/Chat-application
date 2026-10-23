@@ -1,16 +1,30 @@
-# chat_application
+# Relay
 
-A new Flutter project.
+Monorepo for the Relay chat product.
 
-## Getting Started
+```
+Chat application/
+  app/        Flutter client
+  backend/    Go API (Postgres + Redis + NATS + WebSockets)
+```
 
-This project is a starting point for a Flutter application.
+## App
 
-A few resources to get you started if this is your first Flutter project:
+```bash
+cd app
+flutter pub get
+flutter run
+```
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+## Backend
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+cd backend
+cp .env.example .env
+docker compose up -d
+go mod tidy
+go run ./cmd/migrate
+go run ./cmd/api
+```
+
+See `backend/README.md` for details.
