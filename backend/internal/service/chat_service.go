@@ -66,7 +66,7 @@ func (s *ChatService) EnsureDirect(ctx context.Context, userID, peerID string) (
 		return domain.Conversation{}, ErrForbidden
 	}
 	if id, err := s.chat.FindDirect(ctx, userID, peerID); err == nil {
-		list, err := s.chat.ListForUser(ctx, userID)
+		list, err := s.chat.ListForUser(ctx, userID, true)
 		if err != nil {
 			return domain.Conversation{}, err
 		}
@@ -85,7 +85,7 @@ func (s *ChatService) EnsureDirect(ctx context.Context, userID, peerID string) (
 		}
 		return domain.Conversation{}, err
 	}
-	list, _ := s.chat.ListForUser(ctx, userID)
+	list, _ := s.chat.ListForUser(ctx, userID, true)
 	for _, c := range list {
 		if c.ID == convID {
 			return c, nil
@@ -95,7 +95,11 @@ func (s *ChatService) EnsureDirect(ctx context.Context, userID, peerID string) (
 }
 
 func (s *ChatService) ListConversations(ctx context.Context, userID string) ([]domain.Conversation, error) {
-	return s.chat.ListForUser(ctx, userID)
+	return s.ListConversationsOpt(ctx, userID, false)
+}
+
+func (s *ChatService) ListConversationsOpt(ctx context.Context, userID string, includeArchived bool) ([]domain.Conversation, error) {
+	return s.chat.ListForUser(ctx, userID, includeArchived)
 }
 
 type SendInput struct {
@@ -105,11 +109,18 @@ type SendInput struct {
 	ClientMessageID string
 	Body            string
 	ReplyToID       *string
+	ForwardedFromID *string
+	MediaID         *string
+	MessageType     string
+	ViewOnce        bool
 }
 
 func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, error) {
 	body := strings.TrimSpace(in.Body)
-	if in.ClientMessageID == "" || body == "" {
+	if in.ClientMessageID == "" {
+		return domain.Message{}, ErrValidation
+	}
+	if in.MediaID == nil && body == "" {
 		return domain.Message{}, ErrValidation
 	}
 	if utf8.RuneCountInString(body) > 4000 {
@@ -122,9 +133,20 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 	if !ok {
 		return domain.Message{}, ErrForbidden
 	}
+	if in.ReplyToID != nil {
+		ref, err := s.chat.ByID(ctx, *in.ReplyToID)
+		if err != nil || ref.ConversationID != in.ConversationID {
+			return domain.Message{}, ErrValidation
+		}
+	}
+	if in.ForwardedFromID != nil {
+		if _, err := s.chat.ByID(ctx, *in.ForwardedFromID); err != nil {
+			return domain.Message{}, ErrNotFound
+		}
+	}
 
 	if existing, err := s.chat.ByClientID(ctx, in.SenderDeviceID, in.ClientMessageID); err == nil {
-		return existing, nil // idempotent
+		return s.enrichOne(ctx, in.SenderID, existing)
 	}
 
 	members, err := s.chat.MemberIDs(ctx, in.ConversationID)
@@ -142,6 +164,14 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 
 	deviceID := in.SenderDeviceID
 	clientID := in.ClientMessageID
+	msgType := in.MessageType
+	if msgType == "" {
+		if in.MediaID != nil {
+			msgType = "media"
+		} else {
+			msgType = "text"
+		}
+	}
 	msg := domain.Message{
 		ID:              uuid.NewString(),
 		ConversationID:  in.ConversationID,
@@ -150,13 +180,16 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 		ClientMessageID: &clientID,
 		Body:            body,
 		ReplyToID:       in.ReplyToID,
+		ForwardedFromID: in.ForwardedFromID,
+		MediaID:         in.MediaID,
+		MessageType:     msgType,
+		ViewOnce:        in.ViewOnce,
 		CreatedAt:       time.Now().UTC(),
 	}
 	msg, err = s.chat.InsertMessage(ctx, msg)
 	if err != nil {
-		// unique race on client id
 		if existing, err2 := s.chat.ByClientID(ctx, in.SenderDeviceID, in.ClientMessageID); err2 == nil {
-			return existing, nil
+			return s.enrichOne(ctx, in.SenderID, existing)
 		}
 		return domain.Message{}, err
 	}
@@ -168,12 +201,18 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 		_ = s.chat.UpsertDelivery(ctx, msg.ID, mid, domain.DeliverySent)
 	}
 
+	msg, _ = s.enrichOne(ctx, in.SenderID, msg)
+	msg.DeliveryState = domain.DeliverySent
 	raw, _ := json.Marshal(msg)
 	_ = s.hub.SendToUsers(members, realtime.Envelope{Type: "message.new", Payload: raw})
 	return msg, nil
 }
 
 func (s *ChatService) ListMessages(ctx context.Context, userID, conversationID string, afterSeq int64, limit int) ([]domain.Message, error) {
+	return s.ListMessagesQuery(ctx, userID, conversationID, afterSeq, limit, "")
+}
+
+func (s *ChatService) ListMessagesQuery(ctx context.Context, userID, conversationID string, afterSeq int64, limit int, query string) ([]domain.Message, error) {
 	ok, err := s.chat.IsMember(ctx, conversationID, userID)
 	if err != nil {
 		return nil, err
@@ -181,35 +220,73 @@ func (s *ChatService) ListMessages(ctx context.Context, userID, conversationID s
 	if !ok {
 		return nil, ErrForbidden
 	}
-	msgs, err := s.chat.ListMessages(ctx, conversationID, userID, afterSeq, limit)
+	msgs, err := s.chat.ListMessages(ctx, conversationID, userID, afterSeq, limit, query)
 	if err != nil {
 		return nil, err
 	}
-	return s.enrichDelivery(ctx, userID, msgs)
+	return s.enrichMessages(ctx, userID, msgs)
 }
 
-func (s *ChatService) enrichDelivery(ctx context.Context, viewerID string, msgs []domain.Message) ([]domain.Message, error) {
+func (s *ChatService) enrichOne(ctx context.Context, viewerID string, msg domain.Message) (domain.Message, error) {
+	out, err := s.enrichMessages(ctx, viewerID, []domain.Message{msg})
+	if err != nil || len(out) == 0 {
+		return msg, err
+	}
+	return out[0], nil
+}
+
+func (s *ChatService) enrichMessages(ctx context.Context, viewerID string, msgs []domain.Message) ([]domain.Message, error) {
 	ids := make([]string, 0, len(msgs))
+	senderIDs := make([]string, 0, len(msgs))
 	for _, m := range msgs {
+		ids = append(ids, m.ID)
 		if m.SenderID == viewerID {
-			ids = append(ids, m.ID)
+			senderIDs = append(senderIDs, m.ID)
 		}
 	}
-	states, err := s.chat.MaxDeliveryStates(ctx, ids, viewerID)
+	states, err := s.chat.MaxDeliveryStates(ctx, senderIDs, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	stars, err := s.chat.StarredIDs(ctx, viewerID, ids)
+	if err != nil {
+		return nil, err
+	}
+	reactions, err := s.chat.ReactionsForMessages(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	for i := range msgs {
-		if msgs[i].SenderID != viewerID {
-			continue
+		if msgs[i].SenderID == viewerID {
+			if st, ok := states[msgs[i].ID]; ok {
+				msgs[i].DeliveryState = st
+			} else {
+				msgs[i].DeliveryState = domain.DeliverySent
+			}
 		}
-		if st, ok := states[msgs[i].ID]; ok {
-			msgs[i].DeliveryState = st
-		} else {
-			msgs[i].DeliveryState = domain.DeliverySent
+		msgs[i].Starred = stars[msgs[i].ID]
+		msgs[i].Reactions = reactions[msgs[i].ID]
+		if msgs[i].ReplyToID != nil {
+			if ref, err := s.chat.ByID(ctx, *msgs[i].ReplyToID); err == nil {
+				body := ref.Body
+				deleted := ref.DeletedForEveryoneAt != nil
+				if deleted {
+					body = ""
+				}
+				msgs[i].ReplyPreview = &domain.ReplyPreview{
+					ID: ref.ID, SenderID: ref.SenderID, Body: body, Deleted: deleted,
+				}
+			}
+		}
+		if msgs[i].ForwardedFromID != nil {
+			msgs[i].Forwarded = true
 		}
 	}
 	return msgs, nil
+}
+
+func (s *ChatService) enrichDelivery(ctx context.Context, viewerID string, msgs []domain.Message) ([]domain.Message, error) {
+	return s.enrichMessages(ctx, viewerID, msgs)
 }
 
 func (s *ChatService) Edit(ctx context.Context, userID, messageID, body string) (domain.Message, error) {
@@ -344,16 +421,20 @@ func (s *ChatService) React(ctx context.Context, userID, messageID, emoji string
 }
 
 func (s *ChatService) Typing(ctx context.Context, userID, conversationID string) error {
+	return s.TypingSet(ctx, userID, conversationID, true)
+}
+
+func (s *ChatService) TypingSet(ctx context.Context, userID, conversationID string, active bool) error {
 	ok, err := s.chat.IsMember(ctx, conversationID, userID)
 	if err != nil || !ok {
 		return ErrForbidden
 	}
-	if s.presence != nil {
+	if s.presence != nil && active {
 		_ = s.presence.SetTyping(ctx, conversationID, userID)
 	}
 	members, _ := s.chat.MemberIDs(ctx, conversationID)
-	raw, _ := json.Marshal(map[string]string{
-		"conversation_id": conversationID, "user_id": userID,
+	raw, _ := json.Marshal(map[string]any{
+		"conversation_id": conversationID, "user_id": userID, "active": active,
 	})
 	targets := make([]string, 0, len(members))
 	for _, m := range members {
@@ -366,7 +447,7 @@ func (s *ChatService) Typing(ctx context.Context, userID, conversationID string)
 }
 
 func (s *ChatService) Sync(ctx context.Context, userID string, since map[string]int64, limit int) (map[string]any, error) {
-	convs, err := s.chat.ListForUser(ctx, userID)
+	convs, err := s.chat.ListForUser(ctx, userID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -376,14 +457,14 @@ func (s *ChatService) Sync(ctx context.Context, userID string, since map[string]
 	batches := make([]map[string]any, 0)
 	for _, c := range convs {
 		after := since[c.ID]
-		msgs, err := s.chat.ListMessages(ctx, c.ID, userID, after, limit)
+		msgs, err := s.chat.ListMessages(ctx, c.ID, userID, after, limit, "")
 		if err != nil {
 			return nil, err
 		}
 		if len(msgs) == 0 {
 			continue
 		}
-		msgs, err = s.enrichDelivery(ctx, userID, msgs)
+		msgs, err = s.enrichMessages(ctx, userID, msgs)
 		if err != nil {
 			return nil, err
 		}

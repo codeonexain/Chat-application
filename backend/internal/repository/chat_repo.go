@@ -90,46 +90,49 @@ func (r *ChatRepo) MemberIDs(ctx context.Context, conversationID string) ([]stri
 	return out, rows.Err()
 }
 
-func (r *ChatRepo) ListForUser(ctx context.Context, userID string) ([]domain.Conversation, error) {
+func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchived bool) ([]domain.Conversation, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT c.id, c.type, c.title, c.created_at, c.updated_at,
+		SELECT c.id, c.type, c.title, COALESCE(c.description, ''), c.created_at, c.updated_at,
 			COALESCE((
 				SELECT m.body FROM messages m
 				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
 				WHERE m.conversation_id = c.id AND h.message_id IS NULL
+				  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
 				ORDER BY m.seq DESC NULLS LAST LIMIT 1
 			), ''),
 			COALESCE((
 				SELECT m.seq FROM messages m
 				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
 				WHERE m.conversation_id = c.id AND h.message_id IS NULL
+				  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
 				ORDER BY m.seq DESC NULLS LAST LIMIT 1
 			), 0),
 			COALESCE((
 				SELECT COUNT(*) FROM messages m
-				JOIN conversation_members me ON me.conversation_id = c.id AND me.user_id = $1
 				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
-				WHERE m.conversation_id = c.id AND m.seq > me.last_read_seq
+				WHERE m.conversation_id = c.id AND m.seq > cm.last_read_seq
+				  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
 				  AND m.sender_id <> $1 AND h.message_id IS NULL
 			), 0),
 			COALESCE((
-				SELECT u.id::text FROM conversation_members cm
-				JOIN users u ON u.id = cm.user_id
-				WHERE cm.conversation_id = c.id AND cm.user_id <> $1 AND cm.left_at IS NULL
+				SELECT u.id::text FROM conversation_members x
+				JOIN users u ON u.id = x.user_id
+				WHERE x.conversation_id = c.id AND x.user_id <> $1 AND x.left_at IS NULL
 				LIMIT 1
 			), ''),
 			COALESCE((
-				SELECT u.display_name FROM conversation_members cm
-				JOIN users u ON u.id = cm.user_id
-				WHERE cm.conversation_id = c.id AND cm.user_id <> $1 AND cm.left_at IS NULL
+				SELECT u.display_name FROM conversation_members x
+				JOIN users u ON u.id = x.user_id
+				WHERE x.conversation_id = c.id AND x.user_id <> $1 AND x.left_at IS NULL
 				LIMIT 1
-			), c.title)
+			), c.title),
+			cm.muted_until, cm.archived_at, cm.pinned_at, cm.role
 		FROM conversations c
 		JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $1 AND cm.left_at IS NULL
-		WHERE c.type = 'direct'
-		ORDER BY c.updated_at DESC
+		WHERE ($2 OR cm.archived_at IS NULL)
+		ORDER BY cm.pinned_at DESC NULLS LAST, c.updated_at DESC
 		LIMIT 100
-	`, userID)
+	`, userID, includeArchived)
 	if err != nil {
 		return nil, err
 	}
@@ -138,8 +141,9 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string) ([]domain.Con
 	for rows.Next() {
 		var c domain.Conversation
 		var typ string
-		if err := rows.Scan(&c.ID, &typ, &c.Title, &c.CreatedAt, &c.UpdatedAt,
-			&c.LastMessage, &c.LastSeq, &c.UnreadCount, &c.PeerUserID, &c.PeerName); err != nil {
+		if err := rows.Scan(&c.ID, &typ, &c.Title, &c.Description, &c.CreatedAt, &c.UpdatedAt,
+			&c.LastMessage, &c.LastSeq, &c.UnreadCount, &c.PeerUserID, &c.PeerName,
+			&c.MutedUntil, &c.ArchivedAt, &c.PinnedAt, &c.MemberRole); err != nil {
 			return nil, err
 		}
 		c.Type = domain.ConversationType(typ)
@@ -172,13 +176,18 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 		m.CreatedAt = time.Now().UTC()
 	}
 
+	if m.MessageType == "" {
+		m.MessageType = "text"
+	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO messages (
 			id, conversation_id, sender_id, sender_device_id, client_message_id,
-			seq, body, reply_to_id, created_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			seq, body, reply_to_id, forwarded_from_id, created_at, message_type, media_id,
+			expires_at, view_once
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 	`, m.ID, m.ConversationID, m.SenderID, m.SenderDeviceID, m.ClientMessageID,
-		m.Seq, m.Body, m.ReplyToID, m.CreatedAt)
+		m.Seq, m.Body, m.ReplyToID, m.ForwardedFromID, m.CreatedAt, m.MessageType, m.MediaID,
+		m.ExpiresAt, m.ViewOnce)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -188,36 +197,46 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 	return m, nil
 }
 
+const messageSelectCols = `
+	m.id, m.conversation_id, m.sender_id, m.sender_device_id, m.client_message_id, m.seq, m.body,
+	m.reply_to_id, m.forwarded_from_id, m.edited_at, m.deleted_for_everyone_at, m.created_at,
+	COALESCE(m.message_type, 'text'), m.media_id, m.expires_at, COALESCE(m.view_once, false)
+`
+
 func (r *ChatRepo) ByClientID(ctx context.Context, deviceID, clientMessageID string) (domain.Message, error) {
 	return r.scanMessage(ctx, `
-		SELECT id, conversation_id, sender_id, sender_device_id, client_message_id, seq, body,
-		       reply_to_id, edited_at, deleted_for_everyone_at, created_at
-		FROM messages
-		WHERE sender_device_id = $1 AND client_message_id = $2
+		SELECT `+messageSelectCols+`
+		FROM messages m
+		WHERE m.sender_device_id = $1 AND m.client_message_id = $2
 	`, deviceID, clientMessageID)
 }
 
 func (r *ChatRepo) ByID(ctx context.Context, id string) (domain.Message, error) {
 	return r.scanMessage(ctx, `
-		SELECT id, conversation_id, sender_id, sender_device_id, client_message_id, seq, body,
-		       reply_to_id, edited_at, deleted_for_everyone_at, created_at
-		FROM messages WHERE id = $1
+		SELECT `+messageSelectCols+`
+		FROM messages m WHERE m.id = $1
 	`, id)
 }
 
-func (r *ChatRepo) ListMessages(ctx context.Context, conversationID, userID string, afterSeq int64, limit int) ([]domain.Message, error) {
+func (r *ChatRepo) ListMessages(ctx context.Context, conversationID, userID string, afterSeq int64, limit int, query string) ([]domain.Message, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := r.db.Query(ctx, `
-		SELECT m.id, m.conversation_id, m.sender_id, m.sender_device_id, m.client_message_id, m.seq, m.body,
-		       m.reply_to_id, m.edited_at, m.deleted_for_everyone_at, m.created_at
+	q := `
+		SELECT ` + messageSelectCols + `
 		FROM messages m
 		LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $4
+		JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.user_id = $4
 		WHERE m.conversation_id = $1 AND m.seq > $2 AND h.message_id IS NULL
-		ORDER BY m.seq ASC
-		LIMIT $3
-	`, conversationID, afterSeq, limit, userID)
+		  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
+	`
+	args := []any{conversationID, afterSeq, limit, userID}
+	if query != "" {
+		q += ` AND m.body ILIKE $5 `
+		args = append(args, "%"+query+"%")
+	}
+	q += ` ORDER BY m.seq ASC LIMIT $3 `
+	rows, err := r.db.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -389,10 +408,14 @@ func (r *ChatRepo) scanMessage(ctx context.Context, q string, args ...any) (doma
 	var m domain.Message
 	err := r.db.QueryRow(ctx, q, args...).Scan(
 		&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
-		&m.ReplyToID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+		&m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+		&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Message{}, ErrNotFound
+	}
+	if m.ForwardedFromID != nil {
+		m.Forwarded = true
 	}
 	return m, err
 }
@@ -403,9 +426,13 @@ func scanMessages(rows pgx.Rows) ([]domain.Message, error) {
 		var m domain.Message
 		if err := rows.Scan(
 			&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
-			&m.ReplyToID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+			&m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+			&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce,
 		); err != nil {
 			return nil, err
+		}
+		if m.ForwardedFromID != nil {
+			m.Forwarded = true
 		}
 		out = append(out, m)
 	}

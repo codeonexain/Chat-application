@@ -71,6 +71,7 @@ func handleWebSocket(
 		if presence != nil {
 			_ = presence.SetOnline(r.Context(), userID)
 		}
+		chat.BroadcastPresence(r.Context(), userID, true)
 
 		go wsWritePump(conn, client)
 		wsReadPump(conn, hub, presence, chat, client, deviceID, logger)
@@ -93,6 +94,8 @@ func wsReadPump(
 ) {
 	defer func() {
 		hub.Unregister(client)
+		chat.TouchPresence(context.Background(), client.UserID)
+		chat.BroadcastPresence(context.Background(), client.UserID, false)
 		_ = conn.Close()
 	}()
 	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
@@ -161,8 +164,36 @@ func wsReadPump(
 				ConversationID string `json:"conversation_id"`
 			}
 			_ = json.Unmarshal(in.Payload, &p)
-			_ = chat.Typing(ctx, client.UserID, p.ConversationID)
+			_ = chat.TypingSet(ctx, client.UserID, p.ConversationID, true)
+		case "typing.stop":
+			var p struct {
+				ConversationID string `json:"conversation_id"`
+			}
+			_ = json.Unmarshal(in.Payload, &p)
+			_ = chat.TypingSet(ctx, client.UserID, p.ConversationID, false)
+		case "message.edit":
+			var p struct {
+				MessageID string `json:"message_id"`
+				Body      string `json:"body"`
+			}
+			_ = json.Unmarshal(in.Payload, &p)
+			_, _ = chat.Edit(ctx, client.UserID, p.MessageID, p.Body)
+		case "message.delete":
+			var p struct {
+				MessageID string `json:"message_id"`
+				Scope     string `json:"scope"`
+			}
+			_ = json.Unmarshal(in.Payload, &p)
+			_, _ = chat.DeleteMessage(ctx, client.UserID, p.MessageID, p.Scope)
+		case "reaction.add", "reaction.remove":
+			var p struct {
+				MessageID string `json:"message_id"`
+				Emoji     string `json:"emoji"`
+			}
+			_ = json.Unmarshal(in.Payload, &p)
+			_ = chat.React(ctx, client.UserID, p.MessageID, p.Emoji, in.Type == "reaction.add")
 		case "presence.ping":
+			chat.TouchPresence(ctx, client.UserID)
 			if presence != nil {
 				_ = presence.Heartbeat(ctx, client.UserID)
 			}

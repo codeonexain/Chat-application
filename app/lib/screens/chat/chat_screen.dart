@@ -190,23 +190,43 @@ class _ChatScreenState extends State<ChatScreen> {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
+                    IconButton(
+                      tooltip: 'Refresh',
+                      onPressed: () {
+                        final user = context.read<AuthController>().user;
+                        if (user != null) {
+                          context.read<ChatController>().refreshActive(user.id);
+                        }
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
                   ],
                 ),
               ),
             ),
             Expanded(
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                itemCount: chat.activeMessages.length,
-                itemBuilder: (context, index) {
-                  final message = chat.activeMessages[index];
-                  return MessageBubble(
-                    message: message,
-                    mine: message.mine,
-                    onLongPress: () => _onMessageLongPress(message),
-                  );
+              child: RefreshIndicator(
+                color: AppColors.signal,
+                onRefresh: () async {
+                  final user = context.read<AuthController>().user;
+                  if (user != null) {
+                    await context.read<ChatController>().refreshActive(user.id);
+                  }
                 },
+                child: ListView.builder(
+                  controller: _scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  itemCount: chat.activeMessages.length,
+                  itemBuilder: (context, index) {
+                    final message = chat.activeMessages[index];
+                    return MessageBubble(
+                      message: message,
+                      mine: message.mine,
+                      onLongPress: () => _onMessageLongPress(message),
+                    );
+                  },
+                ),
               ),
             ),
             Container(

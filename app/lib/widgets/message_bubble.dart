@@ -18,7 +18,7 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final deleted = message.deletedForEveryone || message.body.isEmpty;
+    final deleted = message.deletedForEveryone;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(

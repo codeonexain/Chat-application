@@ -21,6 +21,9 @@ type sendBody struct {
 	ClientMessageID string  `json:"client_message_id"`
 	Body            string  `json:"body"`
 	ReplyToID       *string `json:"reply_to_id"`
+	MediaID         *string `json:"media_id"`
+	MessageType     string  `json:"message_type"`
+	ViewOnce        bool    `json:"view_once"`
 }
 
 type editBody struct {
@@ -75,7 +78,8 @@ func handleCreateDirect(chat *service.ChatService) http.HandlerFunc {
 
 func handleListConversations(chat *service.ChatService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		list, err := chat.ListConversations(r.Context(), UserID(r.Context()))
+		archived := r.URL.Query().Get("archived") == "1" || r.URL.Query().Get("archived") == "true"
+		list, err := chat.ListConversationsOpt(r.Context(), UserID(r.Context()), archived)
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
 			return
@@ -89,7 +93,8 @@ func handleListMessages(chat *service.ChatService) http.HandlerFunc {
 		id := chi.URLParam(r, "id")
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		msgs, err := chat.ListMessages(r.Context(), UserID(r.Context()), id, after, limit)
+		q := r.URL.Query().Get("q")
+		msgs, err := chat.ListMessagesQuery(r.Context(), UserID(r.Context()), id, after, limit, q)
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
 			return
@@ -113,6 +118,9 @@ func handleSendMessage(chat *service.ChatService) http.HandlerFunc {
 			ClientMessageID: req.ClientMessageID,
 			Body:            req.Body,
 			ReplyToID:       req.ReplyToID,
+			MediaID:         req.MediaID,
+			MessageType:     req.MessageType,
+			ViewOnce:        req.ViewOnce,
 		})
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))

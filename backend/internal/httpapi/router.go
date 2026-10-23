@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.3.1"
+const APIVersion = "0.4.0"
 
 type Dependencies struct {
 	Config      config.Config
@@ -24,6 +24,10 @@ type Dependencies struct {
 	Auth        *service.AuthService
 	Account     *service.AccountService
 	Chat        *service.ChatService
+	Media       *service.MediaService
+	Push        *service.PushService
+	E2EE        *service.E2EEService
+	StatusCall  *service.StatusCallService
 	Hub         *realtime.Hub
 	Presence    *realtime.PresenceStore
 	Tickets     *wsticket.Store
@@ -79,6 +83,10 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/contacts/discover", handleDiscover(deps.Chat))
 					r.Get("/conversations", handleListConversations(deps.Chat))
 					r.Post("/conversations/direct", handleCreateDirect(deps.Chat))
+					r.Post("/conversations/groups", handleCreateGroup(deps.Chat))
+					r.Patch("/conversations/{id}", handlePatchConversation(deps.Chat))
+					r.Post("/conversations/{id}/members/{userId}", handleGroupMember(deps.Chat, true))
+					r.Delete("/conversations/{id}/members/{userId}", handleGroupMember(deps.Chat, false))
 					r.Get("/conversations/{id}/messages", handleListMessages(deps.Chat))
 					r.Post("/conversations/{id}/messages", handleSendMessage(deps.Chat))
 					r.Post("/conversations/{id}/read", handleRead(deps.Chat))
@@ -86,10 +94,35 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Delete("/messages/{messageId}", handleDeleteMessage(deps.Chat))
 					r.Post("/messages/{messageId}/delivered", handleDelivered(deps.Chat))
 					r.Post("/messages/{messageId}/reactions", handleReact(deps.Chat))
+					r.Post("/messages/{messageId}/star", handleStar(deps.Chat))
+					r.Post("/messages/forward", handleForward(deps.Chat))
+					r.Get("/messages/starred", handleListStarred(deps.Chat))
+					r.Get("/users/{userId}/presence", handlePresence(deps.Chat))
 					r.Post("/sync", handleSync(deps.Chat))
 					if deps.Tickets != nil {
 						r.Post("/ws/ticket", handleIssueWSTicket(deps.Tickets))
 					}
+				}
+				if deps.Media != nil {
+					r.Post("/media/upload-url", handleMediaCreate(deps.Media))
+					r.Post("/media/{id}/complete", handleMediaComplete(deps.Media))
+					r.Get("/media/{id}", handleMediaGet(deps.Media))
+				}
+				if deps.Push != nil {
+					r.Post("/push/tokens", handlePushRegister(deps.Push))
+				}
+				if deps.E2EE != nil {
+					r.Put("/devices/me/keys", handleE2EEBundlePut(deps.E2EE))
+					r.Post("/devices/me/prekeys", handleE2EEPrekeys(deps.E2EE))
+					r.Get("/users/{userId}/key-bundle", handleE2EEUserBundle(deps.E2EE))
+				}
+				if deps.StatusCall != nil {
+					r.Get("/status", handleStatusFeed(deps.StatusCall))
+					r.Post("/status", handleStatusPost(deps.StatusCall))
+					r.Post("/status/{id}/view", handleStatusView(deps.StatusCall))
+					r.Post("/calls", handleCallStart(deps.StatusCall))
+					r.Post("/calls/{id}", handleCallUpdate(deps.StatusCall))
+					r.Post("/conversations/{id}/disappearing", handleDisappearing(deps.StatusCall))
 				}
 			})
 		})

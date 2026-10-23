@@ -13,6 +13,7 @@ class ChatController extends ChangeNotifier {
   List<Conversation> conversations = [];
   List<ChatMessage> activeMessages = [];
   String? activeConversationId;
+  String? myUserId;
   bool busy = false;
   String? error;
 
@@ -29,15 +30,17 @@ class ChatController extends ChangeNotifier {
 
   Future<void> openConversation(String conversationId, String userId) async {
     activeConversationId = conversationId;
+    myUserId = userId;
     busy = true;
     notifyListeners();
     try {
-      activeMessages =
-          await _api.listMessages(conversationId, myUserId: userId);
+      await _reloadActive();
       await _ackPeerMessages();
       if (activeMessages.isNotEmpty) {
         await _api.markRead(conversationId, activeMessages.last.seq);
       }
+      // Re-list so sender ticks reflect peer delivery/read after ack path.
+      await _reloadActive();
       conversations = await _api.listConversations();
       error = null;
     } on ApiException catch (e) {
@@ -46,6 +49,26 @@ class ChatController extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+  }
+
+  Future<void> refreshActive(String userId) async {
+    myUserId = userId;
+    if (activeConversationId == null) return;
+    try {
+      await _reloadActive();
+      error = null;
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _reloadActive() async {
+    final conversationId = activeConversationId;
+    final userId = myUserId;
+    if (conversationId == null || userId == null) return;
+    activeMessages =
+        await _api.listMessages(conversationId, myUserId: userId);
   }
 
   Future<void> _ackPeerMessages() async {
@@ -100,15 +123,7 @@ class ChatController extends ChangeNotifier {
   Future<void> deleteForEveryone(String messageId) async {
     try {
       await _api.deleteMessage(messageId, scope: 'everyone');
-      activeMessages = activeMessages
-          .map((m) {
-            if (m.id != messageId) return m;
-            return m.copyWith(
-              body: '',
-              deletedForEveryoneAt: DateTime.now().toUtc(),
-            );
-          })
-          .toList(growable: false);
+      await _reloadActive();
       conversations = await _api.listConversations();
       error = null;
     } on ApiException catch (e) {

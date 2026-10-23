@@ -13,12 +13,13 @@
 - WebSocket: ticket auth + `message.send` / receipts / typing
 - Swagger: `/docs` (OpenAPI 0.3.1)
 
-## App (Flutter)
+## App (Flutter) — Phase 2A
 
 - Inbox + new chat by email + send/list messages via REST
 - Long-press: edit, delete for me, delete for everyone (15m)
-- Delivery ticks on own messages
-- Opens mark peer messages delivered + conversation read
+- Delivery ticks on own messages (`sent` / `delivered` / `read`)
+- Open chat → mark peer messages delivered + conversation read
+- Pull-to-refresh / refresh button to update ticks
 
 ```bash
 # terminal 1

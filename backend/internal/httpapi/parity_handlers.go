@@ -1,0 +1,350 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/relay/chat/internal/domain"
+	"github.com/relay/chat/internal/repository"
+	"github.com/relay/chat/internal/service"
+)
+
+func handleForward(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MessageID      string `json:"message_id"`
+			ConversationID string `json:"conversation_id"`
+			ClientMessageID string `json:"client_message_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MessageID == "" || req.ConversationID == "" {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		msg, err := chat.Forward(r.Context(), UserID(r.Context()), DeviceID(r.Context()), req.MessageID, req.ConversationID, req.ClientMessageID)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, msg)
+	}
+}
+
+func handleStar(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Starred *bool `json:"starred"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		starred := true
+		if req.Starred != nil {
+			starred = *req.Starred
+		}
+		if err := chat.Star(r.Context(), UserID(r.Context()), chi.URLParam(r, "messageId"), starred); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"starred": starred})
+	}
+}
+
+func handleListStarred(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		msgs, err := chat.ListStarred(r.Context(), UserID(r.Context()))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
+	}
+}
+
+func handlePatchConversation(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MutedMinutes *int  `json:"muted_minutes"`
+			Unmute       bool  `json:"unmute"`
+			Archived     *bool `json:"archived"`
+			Pinned       *bool `json:"pinned"`
+			Clear        bool  `json:"clear"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		id := chi.URLParam(r, "id")
+		uid := UserID(r.Context())
+		if req.Clear {
+			if err := chat.ClearChat(r.Context(), uid, id); err != nil {
+				writeError(w, r, mustLogger(r), mapServiceErr(err))
+				return
+			}
+		}
+		p := repository.MemberPrefsPatch{Archived: req.Archived, Pinned: req.Pinned, ClearMute: req.Unmute}
+		if req.MutedMinutes != nil {
+			t := time.Now().UTC().Add(time.Duration(*req.MutedMinutes) * time.Minute)
+			p.MutedUntil = &t
+		}
+		if err := chat.PatchConversationPrefs(r.Context(), uid, id, p); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handlePresence(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		info, err := chat.PeerPresence(r.Context(), UserID(r.Context()), chi.URLParam(r, "userId"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, info)
+	}
+}
+
+func handleCreateGroup(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Title   string   `json:"title"`
+			Members []string `json:"member_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		c, err := chat.CreateGroup(r.Context(), UserID(r.Context()), req.Title, req.Members)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, c)
+	}
+}
+
+func handleGroupMember(chat *service.ChatService, add bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		convID := chi.URLParam(r, "id")
+		uid := chi.URLParam(r, "userId")
+		var err error
+		if add {
+			err = chat.AddGroupMember(r.Context(), UserID(r.Context()), convID, uid)
+		} else {
+			err = chat.RemoveGroupMember(r.Context(), UserID(r.Context()), convID, uid)
+		}
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleMediaCreate(media *service.MediaService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ContentType string `json:"content_type"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		m, err := media.CreateUpload(r.Context(), UserID(r.Context()), req.ContentType)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, m)
+	}
+}
+
+func handleMediaComplete(media *service.MediaService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ByteSize int64 `json:"byte_size"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		m, err := media.Complete(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.ByteSize)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, m)
+	}
+}
+
+func handleMediaGet(media *service.MediaService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		m, err := media.Get(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, m)
+	}
+}
+
+func handlePushRegister(push *service.PushService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Provider string `json:"provider"`
+			Token    string `json:"token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		if err := push.Register(r.Context(), DeviceID(r.Context()), req.Provider, req.Token); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleE2EEBundlePut(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var b domain.DeviceKeyBundle
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		if err := e2ee.PutBundle(r.Context(), UserID(r.Context()), DeviceID(r.Context()), b); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleE2EEPrekeys(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Keys map[string]string `json:"keys"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		keys := map[int]string{}
+		for k, v := range req.Keys {
+			id, _ := strconv.Atoi(k)
+			keys[id] = v
+		}
+		if err := e2ee.PutPrekeys(r.Context(), DeviceID(r.Context()), keys); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleE2EEUserBundle(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := e2ee.GetUserBundle(r.Context(), chi.URLParam(r, "userId"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, b)
+	}
+}
+
+func handleStatusPost(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Body    string  `json:"body"`
+			MediaID *string `json:"media_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		p, err := sc.PostStatus(r.Context(), UserID(r.Context()), req.Body, req.MediaID)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, p)
+	}
+}
+
+func handleStatusFeed(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		list, err := sc.Feed(r.Context(), UserID(r.Context()))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"statuses": list})
+	}
+}
+
+func handleStatusView(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := sc.View(r.Context(), UserID(r.Context()), chi.URLParam(r, "id")); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleCallStart(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ConversationID string `json:"conversation_id"`
+			Kind           string `json:"kind"`
+			SDPOffer       string `json:"sdp_offer"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		c, err := sc.StartCall(r.Context(), UserID(r.Context()), req.ConversationID, req.Kind, req.SDPOffer)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, c)
+	}
+}
+
+func handleCallUpdate(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Status    string `json:"status"`
+			SDPAnswer string `json:"sdp_answer"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		c, err := sc.AnswerCall(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.Status, req.SDPAnswer)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, c)
+	}
+}
+
+func handleDisappearing(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Seconds int `json:"seconds"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		if err := sc.SetDisappearing(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.Seconds); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}

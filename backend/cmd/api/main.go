@@ -107,6 +107,10 @@ func main() {
 	blocks := repository.NewBlockRepo(db)
 	erasure := repository.NewErasureRepo(db)
 	chatRepo := repository.NewChatRepo(db)
+	mediaRepo := repository.NewMediaRepo(db)
+	pushRepo := repository.NewPushRepo(db)
+	e2eeRepo := repository.NewE2EERepo(db)
+	statusRepo := repository.NewStatusCallRepo(db)
 
 	authSvc := service.NewAuthService(users, devices, refresh, profiles, privacy, erasure, service.AuthConfig{
 		JWTSecret:     cfg.JWTSecret,
@@ -116,6 +120,14 @@ func main() {
 	})
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
 	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence)
+	publicBase := "http://localhost" + cfg.HTTPAddr
+	if cfg.HTTPAddr != "" && cfg.HTTPAddr[0] == ':' {
+		publicBase = "http://localhost" + cfg.HTTPAddr
+	}
+	mediaSvc := service.NewMediaService(mediaRepo, chatSvc, publicBase, logger)
+	pushSvc := service.NewPushService(pushRepo, logger)
+	e2eeSvc := service.NewE2EEService(e2eeRepo)
+	statusSvc := service.NewStatusCallService(statusRepo, chatSvc, hub)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -129,6 +141,10 @@ func main() {
 		Auth:        authSvc,
 		Account:     accountSvc,
 		Chat:        chatSvc,
+		Media:       mediaSvc,
+		Push:        pushSvc,
+		E2EE:        e2eeSvc,
+		StatusCall:  statusSvc,
 		Hub:         hub,
 		Presence:    presence,
 		Tickets:     tickets,
