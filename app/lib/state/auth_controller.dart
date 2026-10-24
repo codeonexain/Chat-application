@@ -31,6 +31,56 @@ class AuthController extends ChangeNotifier {
     return _run(() => _auth.linkWithCode(code));
   }
 
+  Future<bool> requestEmailOtp({
+    required String email,
+    required String purpose,
+  }) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      await _auth.requestEmailOtp(email: email, purpose: purpose);
+      busy = false;
+      notifyListeners();
+      return true;
+    } on AuthException catch (e) {
+      error = e.message;
+      busy = false;
+      notifyListeners();
+      return false;
+    } on ApiException catch (e) {
+      error = e.message;
+      busy = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      error = 'Could not send code.';
+      busy = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> signUpWithOtp({
+    required String name,
+    required String email,
+    required String password,
+    required String code,
+  }) {
+    return _run(
+      () => _auth.signUpWithOtp(
+        name: name,
+        email: email,
+        password: password,
+        code: code,
+      ),
+    );
+  }
+
+  Future<bool> signInWithOtp({required String email, required String code}) {
+    return _run(() => _auth.signInWithOtp(email: email, code: code));
+  }
+
   Future<bool> signUp(String name, String email, String password) async {
     return _run(
       () => _auth.signUp(name: name, email: email, password: password),

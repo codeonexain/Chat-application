@@ -55,16 +55,25 @@ func (r *UserRepo) ByEmailHashes(ctx context.Context, hashes []string, excludeUs
 
 func (r *UserRepo) ByEmail(ctx context.Context, email string) (domain.User, error) {
 	return r.scanOne(ctx, `
-		SELECT id, email, display_name, password_hash, bio, status, locale, timezone, created_at, deleted_at, deletion_grace_until
+		SELECT id, email, display_name, password_hash, bio, status, locale, timezone, created_at,
+			email_verified_at, deleted_at, deletion_grace_until
 		FROM users WHERE email = $1
 	`, email)
 }
 
 func (r *UserRepo) ByID(ctx context.Context, id string) (domain.User, error) {
 	return r.scanOne(ctx, `
-		SELECT id, email, display_name, password_hash, bio, status, locale, timezone, created_at, deleted_at, deletion_grace_until
+		SELECT id, email, display_name, password_hash, bio, status, locale, timezone, created_at,
+			email_verified_at, deleted_at, deletion_grace_until
 		FROM users WHERE id = $1
 	`, id)
+}
+
+func (r *UserRepo) MarkEmailVerified(ctx context.Context, userID string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1
+	`, userID)
+	return err
 }
 
 func (r *UserRepo) UpdateDisplayName(ctx context.Context, userID, name string) error {
@@ -92,7 +101,7 @@ func (r *UserRepo) scanOne(ctx context.Context, q string, arg any) (domain.User,
 	var status string
 	err := r.db.QueryRow(ctx, q, arg).Scan(
 		&u.ID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Bio, &status,
-		&u.Locale, &u.Timezone, &u.CreatedAt, &u.DeletedAt, &u.DeletionGraceUntil,
+		&u.Locale, &u.Timezone, &u.CreatedAt, &u.EmailVerifiedAt, &u.DeletedAt, &u.DeletionGraceUntil,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, err

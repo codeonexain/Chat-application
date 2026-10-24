@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "1.2.0"
+const APIVersion = "1.3.0"
 
 type Dependencies struct {
 	Config       config.Config
@@ -32,6 +32,7 @@ type Dependencies struct {
 	Safety       *service.SafetyService
 	Communities  *service.CommunityService
 	Stickers     *service.StickerService
+	Channels     *service.ChannelService
 	Hub          *realtime.Hub
 	Presence     *realtime.PresenceStore
 	Tickets      *wsticket.Store
@@ -56,7 +57,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	r.Get("/swagger", handleSwaggerUI())
 
 	if deps.Tickets != nil && deps.Hub != nil && deps.Chat != nil {
-		r.Get("/v1/ws", handleWebSocket(deps.Tickets, deps.Hub, deps.Presence, deps.Chat, deps.StatusCall, deps.Config.WSAllowOrigin, deps.Logger))
+		r.Get("/v1/ws", handleWebSocket(deps.Tickets, deps.Hub, deps.Presence, deps.Chat, deps.StatusCall, deps.Config.WSAllowOrigin, deps.Logger, deps.Health))
 	}
 
 	if deps.Auth != nil && deps.Account != nil {
@@ -67,12 +68,16 @@ func NewRouter(deps Dependencies) http.Handler {
 			r.Post("/auth/password/forgot", handleForgotPassword(deps.Auth))
 			r.Post("/auth/password/reset", handleResetPassword(deps.Auth))
 			r.Post("/auth/device-link", handleDeviceLinkRedeem(deps.Auth))
+			r.Post("/auth/otp/request", handleOTPRequest(deps.Auth))
+			r.Post("/auth/otp/signup", handleOTPSignup(deps.Auth))
+			r.Post("/auth/otp/signin", handleOTPSignIn(deps.Auth))
 
 			r.Group(func(r chi.Router) {
 				r.Use(RequireAuth(deps.Auth))
 				r.Post("/auth/logout", handleLogout(deps.Auth))
 				r.Post("/auth/logout-all", handleLogoutAll(deps.Auth))
 				r.Post("/auth/password/change", handleChangePassword(deps.Auth))
+				r.Post("/auth/otp/verify-email", handleOTPVerifyEmail(deps.Auth))
 				r.Delete("/account", handleDeleteAccount(deps.Auth))
 
 				r.Get("/me/profile", handleGetProfile(deps.Account))
@@ -183,6 +188,16 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Get("/stickers/packs", handleStickerPacks(deps.Stickers))
 					r.Get("/stickers/packs/{id}", handleStickerPack(deps.Stickers))
 					r.Get("/gifs/search", handleGIFSearch(deps.Stickers))
+				}
+				if deps.Channels != nil {
+					r.Get("/channels", handleChannelDiscover(deps.Channels))
+					r.Get("/channels/following", handleChannelFollowing(deps.Channels))
+					r.Post("/channels", handleChannelCreate(deps.Channels))
+					r.Get("/channels/{id}", handleChannelGet(deps.Channels))
+					r.Post("/channels/{id}/follow", handleChannelFollow(deps.Channels, true))
+					r.Delete("/channels/{id}/follow", handleChannelFollow(deps.Channels, false))
+					r.Get("/channels/{id}/posts", handleChannelPosts(deps.Channels))
+					r.Post("/channels/{id}/posts", handleChannelPostCreate(deps.Channels))
 				}
 			})
 		})

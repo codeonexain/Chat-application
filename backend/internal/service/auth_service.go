@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/relay/chat/internal/domain"
+	"github.com/relay/chat/internal/platform/mailer"
 	"github.com/relay/chat/internal/platform/password"
 	"github.com/relay/chat/internal/platform/token"
 	"github.com/relay/chat/internal/repository"
@@ -28,6 +30,7 @@ var (
 	ErrNotFound           = errors.New("not found")
 	ErrAccountDisabled    = errors.New("account disabled")
 	ErrUnavailable        = errors.New("service unavailable")
+	ErrOTPInvalid         = errors.New("invalid or expired code")
 )
 
 var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
@@ -68,6 +71,8 @@ type AuthService struct {
 	erasure  *repository.ErasureRepo
 	resets   *repository.PasswordResetRepo
 	links    *repository.DeviceLinkRepo
+	otps     *repository.EmailOTPRepo
+	mail     *mailer.Sender
 	logger   *slog.Logger
 	cfg      AuthConfig
 }
@@ -97,6 +102,173 @@ func (s *AuthService) WithDeviceLinks(repo *repository.DeviceLinkRepo) *AuthServ
 	s.links = repo
 	return s
 }
+
+func (s *AuthService) WithEmailOTP(repo *repository.EmailOTPRepo, mail *mailer.Sender) *AuthService {
+	s.otps = repo
+	s.mail = mail
+	return s
+}
+
+// RequestEmailOTP sends a 6-digit code. Always returns nil for signup/signin (anti-enumeration).
+func (s *AuthService) RequestEmailOTP(ctx context.Context, email, purpose string) error {
+	email = strings.TrimSpace(strings.ToLower(email))
+	purpose = strings.TrimSpace(purpose)
+	if !emailRe.MatchString(email) {
+		return nil
+	}
+	if purpose != "signup" && purpose != "signin" && purpose != "verify" {
+		return ErrValidation
+	}
+	if s.otps == nil {
+		return ErrUnavailable
+	}
+	switch purpose {
+	case "signup":
+		if _, err := s.users.ByEmail(ctx, email); err == nil {
+			return ErrEmailTaken
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	case "signin", "verify":
+		user, err := s.users.ByEmail(ctx, email)
+		if err != nil {
+			return nil
+		}
+		if user.Status != domain.UserActive {
+			return nil
+		}
+	}
+	code, err := randomOTP6()
+	if err != nil {
+		return err
+	}
+	_ = s.otps.InvalidateOpen(ctx, email, purpose)
+	now := time.Now().UTC()
+	row := repository.EmailOTP{
+		ID: uuid.NewString(), Email: email, Purpose: purpose,
+		CodeHash: token.HashRefresh(code), ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now,
+	}
+	if err := s.otps.Create(ctx, row); err != nil {
+		return err
+	}
+	if s.mail != nil {
+		_ = s.mail.SendOTP(email, purpose, code)
+	} else if s.logger != nil {
+		s.logger.Info("email otp issued (dev)", "email", email, "purpose", purpose, "code", code)
+	}
+	return nil
+}
+
+// CompleteOTPSignup verifies code then creates the account + session.
+func (s *AuthService) CompleteOTPSignup(ctx context.Context, name, email, pass, code string, dev DeviceInput) (SessionResult, error) {
+	email = strings.TrimSpace(strings.ToLower(email))
+	name = strings.TrimSpace(name)
+	if err := validateSignup(name, email, pass); err != nil {
+		return SessionResult{}, err
+	}
+	if err := s.consumeOTP(ctx, email, "signup", code); err != nil {
+		return SessionResult{}, err
+	}
+	if _, err := s.users.ByEmail(ctx, email); err == nil {
+		return SessionResult{}, ErrEmailTaken
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return SessionResult{}, err
+	}
+	hash, err := password.Hash(pass)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	now := time.Now().UTC()
+	verified := now
+	user := domain.User{
+		ID: uuid.NewString(), Email: email, DisplayName: name,
+		PasswordHash: hash, Bio: "", Status: domain.UserActive,
+		Locale: "en", Timezone: "UTC", CreatedAt: now, EmailVerifiedAt: &verified,
+	}
+	if err := s.users.Create(ctx, user); err != nil {
+		return SessionResult{}, err
+	}
+	_ = s.users.MarkEmailVerified(ctx, user.ID)
+	_ = s.profiles.Upsert(ctx, domain.Profile{
+		UserID: user.ID, DisplayName: name, About: "", UpdatedAt: now,
+	})
+	_ = s.privacy.EnsureDefault(ctx, user.ID)
+	return s.issueSession(ctx, user, dev)
+}
+
+// CompleteOTPSignIn verifies email OTP and issues a session (passwordless).
+func (s *AuthService) CompleteOTPSignIn(ctx context.Context, email, code string, dev DeviceInput) (SessionResult, error) {
+	email = strings.TrimSpace(strings.ToLower(email))
+	if !emailRe.MatchString(email) {
+		return SessionResult{}, ErrOTPInvalid
+	}
+	if err := s.consumeOTP(ctx, email, "signin", code); err != nil {
+		return SessionResult{}, err
+	}
+	user, err := s.users.ByEmail(ctx, email)
+	if err != nil || user.Status != domain.UserActive {
+		return SessionResult{}, ErrOTPInvalid
+	}
+	_ = s.users.MarkEmailVerified(ctx, user.ID)
+	user.EmailVerifiedAt = ptrTime(time.Now().UTC())
+	return s.issueSession(ctx, user, dev)
+}
+
+// VerifyEmailOTP marks the authenticated user's email verified.
+func (s *AuthService) VerifyEmailOTP(ctx context.Context, userID, email, code string) error {
+	email = strings.TrimSpace(strings.ToLower(email))
+	user, err := s.RequireActiveUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if email == "" {
+		email = user.Email
+	}
+	if !strings.EqualFold(email, user.Email) {
+		return ErrForbidden
+	}
+	if err := s.consumeOTP(ctx, email, "verify", code); err != nil {
+		return err
+	}
+	return s.users.MarkEmailVerified(ctx, userID)
+}
+
+func (s *AuthService) consumeOTP(ctx context.Context, email, purpose, code string) error {
+	if s.otps == nil {
+		return ErrUnavailable
+	}
+	code = strings.TrimSpace(code)
+	if len(code) < 4 || len(code) > 8 {
+		return ErrOTPInvalid
+	}
+	row, err := s.otps.LatestOpen(ctx, email, purpose)
+	if err != nil {
+		return ErrOTPInvalid
+	}
+	if time.Now().UTC().After(row.ExpiresAt) || row.Attempts >= 5 {
+		_ = s.otps.Consume(ctx, row.ID)
+		return ErrOTPInvalid
+	}
+	if row.CodeHash != token.HashRefresh(code) {
+		_ = s.otps.BumpAttempts(ctx, row.ID)
+		return ErrOTPInvalid
+	}
+	if err := s.otps.Consume(ctx, row.ID); err != nil {
+		return ErrOTPInvalid
+	}
+	return nil
+}
+
+func randomOTP6() (string, error) {
+	var b [3]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	n := int(b[0])<<16 | int(b[1])<<8 | int(b[2])
+	return fmt.Sprintf("%06d", n%1000000), nil
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
 
 func (s *AuthService) CreateDeviceLinkCode(ctx context.Context, userID, deviceID string) (domain.DeviceLinkCode, error) {
 	if s.links == nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/relay/chat/internal/httpapi"
 	"github.com/relay/chat/internal/platform/health"
 	"github.com/relay/chat/internal/platform/logx"
+	"github.com/relay/chat/internal/platform/mailer"
 	"github.com/relay/chat/internal/platform/objectstore"
 	"github.com/relay/chat/internal/platform/postgres"
 	"github.com/relay/chat/internal/platform/queue"
@@ -143,7 +144,8 @@ func main() {
 		RefreshTTL:    cfg.RefreshTokenTTL,
 		DeletionGrace: cfg.AccountDeletionGrace,
 	}).WithPasswordResets(repository.NewPasswordResetRepo(db), logger).
-		WithDeviceLinks(repository.NewDeviceLinkRepo(db))
+		WithDeviceLinks(repository.NewDeviceLinkRepo(db)).
+		WithEmailOTP(repository.NewEmailOTPRepo(db), mailer.New(logger))
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
 	pollRepo := repository.NewPollRepo(db)
 	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence).
@@ -164,6 +166,7 @@ func main() {
 	safetySvc := service.NewSafetyService(reportRepo, chatRepo, erasure, mediaRepo, store)
 	communitySvc := service.NewCommunityService(repository.NewCommunityRepo(db), chatSvc)
 	stickerSvc := service.NewStickerService(repository.NewStickerRepo(db))
+	channelSvc := service.NewChannelService(repository.NewChannelRepo(db), hub)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -185,6 +188,7 @@ func main() {
 		Safety:      safetySvc,
 		Communities: communitySvc,
 		Stickers:    stickerSvc,
+		Channels:    channelSvc,
 		Hub:         hub,
 		Presence:    presence,
 		Tickets:     tickets,

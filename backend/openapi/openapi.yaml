@@ -1,12 +1,12 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
-    push, settings/auth (password change/reset, privacy, devices, blocks; no phone OTP),
-    communities, stickers/GIFs, device link codes, Signal E2EE, account export.
-    Rate-limit headers and load-shed on drain.
+    push, settings/auth (email OTP + password; no phone), communities, channels,
+    stickers/GIFs, device link codes, Signal E2EE, account export.
+    Rate-limit headers, WS soft limits, load-shed on drain.
 servers:
   - url: http://localhost:8080
 tags:
@@ -369,6 +369,69 @@ paths:
           description: Session
         "401":
           $ref: "#/components/responses/Error"
+  /v1/auth/otp/request:
+    post:
+      tags: [auth]
+      summary: Request email OTP (signup|signin|verify)
+      operationId: requestEmailOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, purpose]
+              properties:
+                email: { type: string }
+                purpose: { type: string, enum: [signup, signin, verify] }
+      responses:
+        "200":
+          description: Accepted
+  /v1/auth/otp/signup:
+    post:
+      tags: [auth]
+      summary: Complete signup with email OTP
+      operationId: otpSignup
+      responses:
+        "201":
+          description: Session
+  /v1/auth/otp/signin:
+    post:
+      tags: [auth]
+      summary: Passwordless sign-in with email OTP
+      operationId: otpSignin
+      responses:
+        "200":
+          description: Session
+  /v1/channels:
+    get:
+      tags: [chat]
+      summary: Discover channels
+      operationId: discoverChannels
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Channels
+    post:
+      tags: [chat]
+      summary: Create channel
+      operationId: createChannel
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Created
+  /v1/channels/following:
+    get:
+      tags: [chat]
+      summary: Channels the user follows
+      operationId: followingChannels
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Channels
   /v1/communities:
     get:
       tags: [chat]

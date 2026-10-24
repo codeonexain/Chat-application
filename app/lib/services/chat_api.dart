@@ -547,4 +547,48 @@ class ChatApi {
       'device_name': deviceName,
     });
   }
+
+  Future<List<Map<String, dynamic>>> discoverChannels({String q = ''}) async {
+    final query = Uri.encodeQueryComponent(q);
+    final res = await _api.get('/v1/channels?q=$query');
+    return (res['channels'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<List<Map<String, dynamic>>> followingChannels() async {
+    final res = await _api.get('/v1/channels/following');
+    return (res['channels'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createChannel({
+    required String name,
+    required String handle,
+    String description = '',
+  }) async {
+    return _api.post('/v1/channels', {
+      'name': name,
+      'handle': handle,
+      'description': description,
+    });
+  }
+
+  Future<Map<String, dynamic>> getChannel(String id) async {
+    return _api.get('/v1/channels/$id');
+  }
+
+  Future<void> followChannel(String id) async {
+    await _api.post('/v1/channels/$id/follow', {});
+  }
+
+  Future<void> unfollowChannel(String id) async {
+    await _api.delete('/v1/channels/$id/follow');
+  }
+
+  Future<List<Map<String, dynamic>>> channelPosts(String id) async {
+    final res = await _api.get('/v1/channels/$id/posts');
+    return (res['posts'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createChannelPost(String id, String body) async {
+    return _api.post('/v1/channels/$id/posts', {'body': body});
+  }
 }

@@ -60,3 +60,23 @@ type DeviceLinkCode struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	QRPayload string    `json:"qr_payload"`
 }
+
+type Channel struct {
+	ID            string    `json:"id"`
+	OwnerID       string    `json:"owner_id"`
+	Name          string    `json:"name"`
+	Handle        string    `json:"handle"`
+	Description   string    `json:"description"`
+	CreatedAt     time.Time `json:"created_at"`
+	FollowerCount int       `json:"follower_count,omitempty"`
+	Following     bool      `json:"following,omitempty"`
+	IsOwner       bool      `json:"is_owner,omitempty"`
+}
+
+type ChannelPost struct {
+	ID        string    `json:"id"`
+	ChannelID string    `json:"channel_id"`
+	AuthorID  string    `json:"author_id"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}

@@ -11,6 +11,7 @@ type authBody struct {
 	Name       string `json:"name"`
 	Email      string `json:"email"`
 	Password   string `json:"password"`
+	Code       string `json:"code"`
 	Platform   string `json:"platform"`
 	DeviceName string `json:"device_name"`
 	AppVersion string `json:"app_version"`

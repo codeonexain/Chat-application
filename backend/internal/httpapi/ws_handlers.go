@@ -37,6 +37,7 @@ func handleWebSocket(
 	calls *service.StatusCallService,
 	allowOrigin string,
 	logger *slog.Logger,
+	healthReg interface{ Draining() bool },
 ) http.HandlerFunc {
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  1024,
@@ -50,10 +51,18 @@ func handleWebSocket(
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
+		if healthReg != nil && healthReg.Draining() {
+			writeError(w, r, logger, apperr.Unavailable("service draining"))
+			return
+		}
 		ticket := r.URL.Query().Get("ticket")
 		userID, deviceID, ok := tickets.Consume(ticket)
 		if !ok {
 			writeError(w, r, logger, apperr.Unauthorized("invalid or expired ws ticket"))
+			return
+		}
+		if !hub.CanAccept(userID) {
+			writeError(w, r, logger, apperr.RateLimited("too many connections"))
 			return
 		}
 

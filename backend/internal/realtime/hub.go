@@ -22,15 +22,18 @@ type Client struct {
 	Send   chan []byte
 }
 
+const DefaultMaxConnsPerUser = 5
+
 // Hub tracks live connections and fan-out.
 type Hub struct {
-	mu         sync.RWMutex
-	clients    map[string]*Client            // clientID -> client
-	byUser     map[string]map[string]*Client // userID -> clientID -> client
-	register   chan *Client
-	unregister chan *Client
-	broadcast  chan targeted
-	rdb        *redis.Client
+	mu              sync.RWMutex
+	clients         map[string]*Client            // clientID -> client
+	byUser          map[string]map[string]*Client // userID -> clientID -> client
+	register        chan *Client
+	unregister      chan *Client
+	broadcast       chan targeted
+	rdb             *redis.Client
+	maxConnsPerUser int
 }
 
 type targeted struct {
@@ -40,12 +43,36 @@ type targeted struct {
 
 func NewHub() *Hub {
 	return &Hub{
-		clients:    make(map[string]*Client),
-		byUser:     make(map[string]map[string]*Client),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
-		broadcast:  make(chan targeted, 256),
+		clients:         make(map[string]*Client),
+		byUser:          make(map[string]map[string]*Client),
+		register:        make(chan *Client),
+		unregister:      make(chan *Client),
+		broadcast:       make(chan targeted, 256),
+		maxConnsPerUser: DefaultMaxConnsPerUser,
 	}
+}
+
+func (h *Hub) SetMaxConnsPerUser(n int) {
+	if n < 1 {
+		n = DefaultMaxConnsPerUser
+	}
+	h.mu.Lock()
+	h.maxConnsPerUser = n
+	h.mu.Unlock()
+}
+
+// ConnCount returns live websocket connections.
+func (h *Hub) ConnCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients)
+}
+
+// CanAccept reports whether userID may open another socket (soft limit).
+func (h *Hub) CanAccept(userID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.byUser[userID]) < h.maxConnsPerUser
 }
 
 func (h *Hub) Run() {

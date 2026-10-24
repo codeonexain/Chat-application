@@ -97,6 +97,67 @@ class AuthService {
     }
   }
 
+  Future<void> requestEmailOtp({
+    required String email,
+    required String purpose,
+  }) async {
+    try {
+      await _api.post('/v1/auth/otp/request', {
+        'email': email.trim().toLowerCase(),
+        'purpose': purpose,
+      });
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
+    }
+  }
+
+  Future<AppUser> signUpWithOtp({
+    required String name,
+    required String email,
+    required String password,
+    required String code,
+  }) async {
+    try {
+      final res = await _api.post('/v1/auth/otp/signup', {
+        'name': name.trim(),
+        'email': email.trim().toLowerCase(),
+        'password': password,
+        'code': code.trim(),
+        ..._devicePayload(),
+      });
+      return _applySession(res);
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
+    }
+  }
+
+  Future<AppUser> signInWithOtp({
+    required String email,
+    required String code,
+  }) async {
+    try {
+      final res = await _api.post('/v1/auth/otp/signin', {
+        'email': email.trim().toLowerCase(),
+        'code': code.trim(),
+        ..._devicePayload(),
+      });
+      return _applySession(res);
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
+    }
+  }
+
+  Future<void> verifyEmailOtp({required String code, String? email}) async {
+    try {
+      await _api.post('/v1/auth/otp/verify-email', {
+        'code': code.trim(),
+        if (email != null) 'email': email.trim().toLowerCase(),
+      });
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
+    }
+  }
+
   Future<bool> tryRefresh() async {
     final rt = refreshToken ?? _session.refreshToken;
     if (rt == null) return false;

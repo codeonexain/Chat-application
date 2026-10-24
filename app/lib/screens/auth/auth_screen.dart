@@ -23,14 +23,18 @@ class _AuthScreenState extends State<AuthScreen>
   late final TabController _tabs;
   final _loginEmail = TextEditingController();
   final _loginPassword = TextEditingController();
+  final _loginCode = TextEditingController();
   final _signName = TextEditingController();
   final _signEmail = TextEditingController();
   final _signPassword = TextEditingController();
   final _signConfirm = TextEditingController();
+  final _signCode = TextEditingController();
 
   bool _loginObscure = true;
   bool _signObscure = true;
   bool _confirmObscure = true;
+  bool _useEmailOtp = true;
+  bool _otpSent = false;
 
   @override
   void initState() {
@@ -38,7 +42,7 @@ class _AuthScreenState extends State<AuthScreen>
     _tabs = TabController(length: 2, vsync: this);
     _tabs.addListener(() {
       context.read<AuthController>().clearError();
-      setState(() {});
+      setState(() => _otpSent = false);
     });
   }
 
@@ -47,20 +51,79 @@ class _AuthScreenState extends State<AuthScreen>
     _tabs.dispose();
     _loginEmail.dispose();
     _loginPassword.dispose();
+    _loginCode.dispose();
     _signName.dispose();
     _signEmail.dispose();
     _signPassword.dispose();
     _signConfirm.dispose();
+    _signCode.dispose();
     super.dispose();
+  }
+
+  Future<void> _goHome(AuthController auth) async {
+    final chat = context.read<ChatController>();
+    await chat.loadFor(auth.user!);
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const MainShell()),
+    );
+  }
+
+  Future<void> _sendOtp() async {
+    final auth = context.read<AuthController>();
+    final isSignUp = _tabs.index == 1;
+    final email = isSignUp ? _signEmail.text : _loginEmail.text;
+    final ok = await auth.requestEmailOtp(
+      email: email,
+      purpose: isSignUp ? 'signup' : 'signin',
+    );
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(auth.error ?? 'Could not send code.')),
+      );
+      return;
+    }
+    setState(() => _otpSent = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Code sent. Check email (or API logs in dev).')),
+    );
   }
 
   Future<void> _submit() async {
     final auth = context.read<AuthController>();
-    final chat = context.read<ChatController>();
     final isSignUp = _tabs.index == 1;
 
     bool ok;
-    if (isSignUp) {
+    if (_useEmailOtp) {
+      if (isSignUp) {
+        if (_signPassword.text != _signConfirm.text) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Passwords do not match.')),
+          );
+          return;
+        }
+        if (!_otpSent) {
+          await _sendOtp();
+          return;
+        }
+        ok = await auth.signUpWithOtp(
+          name: _signName.text,
+          email: _signEmail.text,
+          password: _signPassword.text,
+          code: _signCode.text,
+        );
+      } else {
+        if (!_otpSent) {
+          await _sendOtp();
+          return;
+        }
+        ok = await auth.signInWithOtp(
+          email: _loginEmail.text,
+          code: _loginCode.text,
+        );
+      }
+    } else if (isSignUp) {
       if (_signPassword.text != _signConfirm.text) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Passwords do not match.')),
@@ -83,12 +146,7 @@ class _AuthScreenState extends State<AuthScreen>
       );
       return;
     }
-
-    await chat.loadFor(auth.user!);
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const MainShell()),
-    );
+    await _goHome(auth);
   }
 
   @override
@@ -117,13 +175,25 @@ class _AuthScreenState extends State<AuthScreen>
                     const SizedBox(height: 8),
                     Text(
                       isSignUp
-                          ? 'Email and password. No phone maze.'
-                          : 'Sign in to pick up your threads.',
+                          ? 'Email OTP + password. No phone.'
+                          : _useEmailOtp
+                              ? 'Sign in with an email code.'
+                              : 'Sign in with password.',
                       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                             color: AppColors.mute,
                           ),
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Use email OTP'),
+                      value: _useEmailOtp,
+                      onChanged: (v) => setState(() {
+                        _useEmailOtp = v;
+                        _otpSent = false;
+                      }),
+                    ),
+                    const SizedBox(height: 12),
                     Container(
                       decoration: BoxDecoration(
                         color: AppColors.surface.withValues(alpha: 0.72),
@@ -165,8 +235,21 @@ class _AuthScreenState extends State<AuthScreen>
                                 color: Colors.white,
                               ),
                             )
-                          : Text(isSignUp ? 'Create account' : 'Continue'),
+                          : Text(
+                              _useEmailOtp && !_otpSent
+                                  ? 'Send email code'
+                                  : isSignUp
+                                      ? 'Create account'
+                                      : 'Continue',
+                            ),
                     ),
+                    if (_useEmailOtp && _otpSent) ...[
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: busy ? null : _sendOtp,
+                        child: const Text('Resend code'),
+                      ),
+                    ],
                     if (!isSignUp) ...[
                       const SizedBox(height: 8),
                       TextButton(
@@ -236,27 +319,39 @@ class _AuthScreenState extends State<AuthScreen>
           textInputAction: TextInputAction.next,
           prefixIcon: Icons.mail_outline,
         ),
-        const SizedBox(height: 16),
-        RelayTextField(
-          controller: _loginPassword,
-          label: 'Password',
-          hint: 'At least 8 characters',
-          obscure: _loginObscure,
-          textInputAction: TextInputAction.done,
-          prefixIcon: Icons.lock_outline,
-          onToggleObscure: () => setState(() => _loginObscure = !_loginObscure),
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
-              );
-            },
-            child: const Text('Forgot password?'),
+        if (!_useEmailOtp) ...[
+          const SizedBox(height: 16),
+          RelayTextField(
+            controller: _loginPassword,
+            label: 'Password',
+            hint: 'At least 8 characters',
+            obscure: _loginObscure,
+            textInputAction: TextInputAction.done,
+            prefixIcon: Icons.lock_outline,
+            onToggleObscure: () => setState(() => _loginObscure = !_loginObscure),
           ),
-        ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+                );
+              },
+              child: const Text('Forgot password?'),
+            ),
+          ),
+        ] else if (_otpSent) ...[
+          const SizedBox(height: 16),
+          RelayTextField(
+            controller: _loginCode,
+            label: 'Email code',
+            hint: '6-digit code',
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            prefixIcon: Icons.pin_outlined,
+          ),
+        ],
       ],
     );
   }
@@ -301,6 +396,17 @@ class _AuthScreenState extends State<AuthScreen>
           onToggleObscure: () =>
               setState(() => _confirmObscure = !_confirmObscure),
         ),
+        if (_useEmailOtp && _otpSent) ...[
+          const SizedBox(height: 16),
+          RelayTextField(
+            controller: _signCode,
+            label: 'Email code',
+            hint: '6-digit code',
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            prefixIcon: Icons.pin_outlined,
+          ),
+        ],
       ],
     );
   }

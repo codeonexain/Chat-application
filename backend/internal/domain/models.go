@@ -21,6 +21,7 @@ type User struct {
 	Locale             string     `json:"locale"`
 	Timezone           string     `json:"timezone"`
 	CreatedAt          time.Time  `json:"created_at"`
+	EmailVerifiedAt    *time.Time `json:"email_verified_at,omitempty"`
 	DeletedAt          *time.Time `json:"deleted_at,omitempty"`
 	DeletionGraceUntil *time.Time `json:"deletion_grace_until,omitempty"`
 }
