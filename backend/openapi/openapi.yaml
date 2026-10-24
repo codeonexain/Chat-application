@@ -1,11 +1,10 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.4.0
+  version: 0.5.0
   description: |
-    Relay chat backend. Phase 2 messaging includes read/delivery receipts, edit,
-    delete-for-everyone (15m), and delete-for-me (per-user hide). Read receipt
-    fan-out respects privacy_settings.read_receipts_enabled.
+    Relay chat backend. Messaging, media (MinIO), push pipeline, groups invites,
+    polls, calls signaling, E2EE key store, disappearing messages, and P8 export/reports.
 servers:
   - url: http://localhost:8080
 tags:
@@ -531,6 +530,208 @@ paths:
       responses:
         "101":
           description: Switching protocols
+  /v1/conversations/groups:
+    post:
+      tags: [chat]
+      summary: Create group conversation
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Group created }
+  /v1/conversations/{id}/invite-links:
+    post:
+      tags: [chat]
+      summary: Create group invite link
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Invite created }
+  /v1/joins:
+    post:
+      tags: [chat]
+      summary: Join group via invite token
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Joined or pending approval }
+  /v1/media/upload-url:
+    post:
+      tags: [chat]
+      summary: Create media upload slot
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Media object with upload_url }
+  /v1/media/{id}/upload:
+    put:
+      tags: [chat]
+      summary: Upload media bytes
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Uploaded }
+  /v1/media/{id}/complete:
+    post:
+      tags: [chat]
+      summary: Finalize media upload
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Completed }
+  /v1/media/{id}/download:
+    get:
+      tags: [chat]
+      summary: Download media bytes
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Binary object }
+  /v1/push/tokens:
+    post:
+      tags: [chat]
+      summary: Register push token
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Registered }
+  /v1/devices/me/keys:
+    put:
+      tags: [chat]
+      summary: Upload E2EE device key bundle
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Stored }
+  /v1/devices/me/prekeys:
+    post:
+      tags: [chat]
+      summary: Upload one-time prekeys
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Stored }
+  /v1/users/{userId}/key-bundle:
+    get:
+      tags: [chat]
+      summary: Fetch a recipient key bundle (consumes one OTK)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Bundle }
+  /v1/users/{userId}/key-bundles:
+    get:
+      tags: [chat]
+      summary: List all device bundles for a user
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Bundles }
+  /v1/safety-numbers/ack:
+    post:
+      tags: [chat]
+      summary: Acknowledge a safety number fingerprint
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Acked }
+  /v1/calls:
+    post:
+      tags: [chat]
+      summary: Start a call (returns ice_servers)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Call session }
+  /v1/calls/{id}:
+    post:
+      tags: [chat]
+      summary: Answer or update a call
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Updated }
+  /v1/calls/{id}/ice:
+    post:
+      tags: [chat]
+      summary: Trickle ICE candidate
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Forwarded }
+  /v1/conversations/{id}/disappearing:
+    post:
+      tags: [chat]
+      summary: Set disappearing message timer
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Updated }
+  /v1/conversations/{id}/polls:
+    post:
+      tags: [chat]
+      summary: Create a poll message
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Poll message with options }
+  /v1/messages/{messageId}/vote:
+    post:
+      tags: [chat]
+      summary: Vote on a poll option
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: messageId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Voted }
+  /v1/reports:
+    post:
+      tags: [account]
+      summary: File an abuse report
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Report created }
+  /v1/account/export:
+    get:
+      tags: [account]
+      summary: Export account metadata and message envelopes
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Export JSON }
 components:
   securitySchemes:
     bearerAuth:
@@ -637,7 +838,20 @@ components:
         client_message_id: { type: string, format: uuid, nullable: true }
         seq: { type: integer, format: int64 }
         body: { type: string }
+        envelope: { type: string, format: byte, description: Opaque E2EE ciphertext }
         reply_to_id: { type: string, format: uuid, nullable: true }
+        media_id: { type: string, format: uuid, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+        view_once: { type: boolean }
+        poll_options:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              label: { type: string }
+              position: { type: integer }
+              votes: { type: integer }
         edited_at: { type: string, format: date-time, nullable: true }
         deleted_for_everyone_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -20,6 +21,7 @@ type directBody struct {
 type sendBody struct {
 	ClientMessageID string  `json:"client_message_id"`
 	Body            string  `json:"body"`
+	EnvelopeB64     string  `json:"envelope"`
 	ReplyToID       *string `json:"reply_to_id"`
 	MediaID         *string `json:"media_id"`
 	MessageType     string  `json:"message_type"`
@@ -111,12 +113,22 @@ func handleSendMessage(chat *service.ChatService) http.HandlerFunc {
 			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
 			return
 		}
+		var envelope []byte
+		if req.EnvelopeB64 != "" {
+			raw, err := base64.StdEncoding.DecodeString(req.EnvelopeB64)
+			if err != nil {
+				writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+				return
+			}
+			envelope = raw
+		}
 		msg, err := chat.Send(r.Context(), service.SendInput{
 			ConversationID:  id,
 			SenderID:        UserID(r.Context()),
 			SenderDeviceID:  DeviceID(r.Context()),
 			ClientMessageID: req.ClientMessageID,
 			Body:            req.Body,
+			Envelope:        envelope,
 			ReplyToID:       req.ReplyToID,
 			MediaID:         req.MediaID,
 			MessageType:     req.MessageType,

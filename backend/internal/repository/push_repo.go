@@ -26,11 +26,16 @@ func (r *PushRepo) Delete(ctx context.Context, deviceID string) error {
 	return err
 }
 
-func (r *PushRepo) TokensForUsers(ctx context.Context, userIDs []string) ([]struct {
-	UserID, Provider, Token string
-}, error) {
+type PushTokenRow struct {
+	UserID   string
+	DeviceID string
+	Provider string
+	Token    string
+}
+
+func (r *PushRepo) TokensForUsers(ctx context.Context, userIDs []string) ([]PushTokenRow, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT d.user_id::text, p.provider, p.token
+		SELECT d.user_id::text, p.device_id::text, p.provider, p.token
 		FROM push_tokens p
 		JOIN devices d ON d.id = p.device_id
 		WHERE d.user_id = ANY($1::uuid[]) AND d.status = 'active'
@@ -39,17 +44,18 @@ func (r *PushRepo) TokensForUsers(ctx context.Context, userIDs []string) ([]stru
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]struct {
-		UserID, Provider, Token string
-	}, 0)
+	out := make([]PushTokenRow, 0)
 	for rows.Next() {
-		var row struct {
-			UserID, Provider, Token string
-		}
-		if err := rows.Scan(&row.UserID, &row.Provider, &row.Token); err != nil {
+		var row PushTokenRow
+		if err := rows.Scan(&row.UserID, &row.DeviceID, &row.Provider, &row.Token); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+func (r *PushRepo) DeleteByToken(ctx context.Context, token string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM push_tokens WHERE token = $1`, token)
+	return err
 }

@@ -182,11 +182,11 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO messages (
 			id, conversation_id, sender_id, sender_device_id, client_message_id,
-			seq, body, reply_to_id, forwarded_from_id, created_at, message_type, media_id,
+			seq, body, envelope, reply_to_id, forwarded_from_id, created_at, message_type, media_id,
 			expires_at, view_once
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 	`, m.ID, m.ConversationID, m.SenderID, m.SenderDeviceID, m.ClientMessageID,
-		m.Seq, m.Body, m.ReplyToID, m.ForwardedFromID, m.CreatedAt, m.MessageType, m.MediaID,
+		m.Seq, m.Body, m.Envelope, m.ReplyToID, m.ForwardedFromID, m.CreatedAt, m.MessageType, m.MediaID,
 		m.ExpiresAt, m.ViewOnce)
 	if err != nil {
 		return domain.Message{}, err
@@ -199,7 +199,7 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 
 const messageSelectCols = `
 	m.id, m.conversation_id, m.sender_id, m.sender_device_id, m.client_message_id, m.seq, m.body,
-	m.reply_to_id, m.forwarded_from_id, m.edited_at, m.deleted_for_everyone_at, m.created_at,
+	m.envelope, m.reply_to_id, m.forwarded_from_id, m.edited_at, m.deleted_for_everyone_at, m.created_at,
 	COALESCE(m.message_type, 'text'), m.media_id, m.expires_at, COALESCE(m.view_once, false)
 `
 
@@ -408,7 +408,7 @@ func (r *ChatRepo) scanMessage(ctx context.Context, q string, args ...any) (doma
 	var m domain.Message
 	err := r.db.QueryRow(ctx, q, args...).Scan(
 		&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
-		&m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+		&m.Envelope, &m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
 		&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -426,7 +426,7 @@ func scanMessages(rows pgx.Rows) ([]domain.Message, error) {
 		var m domain.Message
 		if err := rows.Scan(
 			&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
-			&m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
+			&m.Envelope, &m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
 			&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce,
 		); err != nil {
 			return nil, err
@@ -437,6 +437,65 @@ func scanMessages(rows pgx.Rows) ([]domain.Message, error) {
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+func (r *ChatRepo) DisappearingSeconds(ctx context.Context, conversationID string) (int, error) {
+	var secs int
+	err := r.db.QueryRow(ctx, `
+		SELECT COALESCE(disappearing_seconds, 0) FROM conversations WHERE id = $1
+	`, conversationID).Scan(&secs)
+	return secs, err
+}
+
+func (r *ChatRepo) IsMuted(ctx context.Context, conversationID, userID string) (bool, error) {
+	var muted bool
+	err := r.db.QueryRow(ctx, `
+		SELECT COALESCE(muted_until > NOW(), false)
+		FROM conversation_members
+		WHERE conversation_id = $1 AND user_id = $2
+	`, conversationID, userID).Scan(&muted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return muted, err
+}
+
+func (r *ChatRepo) DeleteExpiredMessages(ctx context.Context, now time.Time, limit int) (int64, error) {
+	tag, err := r.db.Exec(ctx, `
+		DELETE FROM messages
+		WHERE id IN (
+			SELECT id FROM messages
+			WHERE expires_at IS NOT NULL AND expires_at <= $1
+			LIMIT $2
+		)
+	`, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (r *ChatRepo) ConsumeViewOnce(ctx context.Context, conversationID, readerID string, seq int64) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		UPDATE messages SET body = '', deleted_for_everyone_at = NOW(),
+			deleted_body_placeholder = 'View once message'
+		WHERE conversation_id = $1 AND seq <= $2 AND view_once = true
+		  AND sender_id <> $3 AND deleted_for_everyone_at IS NULL
+		RETURNING id::text
+	`, conversationID, seq, readerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func orderUsers(a, b string) (string, string) {

@@ -48,6 +48,8 @@ func mapServiceErr(err error) *apperr.Error {
 		return apperr.NotFound("not found")
 	case errors.Is(err, service.ErrAccountDisabled):
 		return apperr.New(apperr.CodeForbidden, http.StatusForbidden, "account disabled")
+	case errors.Is(err, service.ErrUnavailable):
+		return apperr.New(apperr.CodeUnavailable, http.StatusServiceUnavailable, "service unavailable")
 	default:
 		return apperr.Internal(err)
 	}

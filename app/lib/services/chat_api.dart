@@ -222,12 +222,14 @@ class ChatApi {
     return _api.get('/v1/media/$id');
   }
 
-  /// Local/dev upload: create → complete (bytes counted from file).
+  /// Create → PUT bytes → complete.
   Future<String> uploadLocalFile(File file, String contentType) async {
     final created = await createMedia(contentType);
     final id = created['id'] as String;
-    final size = await file.length();
-    await completeMedia(id, size);
+    final uploadUrl = (created['upload_url'] as String?) ?? '/v1/media/$id/upload';
+    final bytes = await file.readAsBytes();
+    await _api.putBytes(uploadUrl, bytes, contentType);
+    await completeMedia(id, bytes.length);
     return id;
   }
 
@@ -256,11 +258,13 @@ class ChatApi {
     required String conversationId,
     required String kind,
     String sdpOffer = 'relay-offer',
+    String? calleeUserId,
   }) async {
     return _api.post('/v1/calls', {
       'conversation_id': conversationId,
       'kind': kind,
       'sdp_offer': sdpOffer,
+      if (calleeUserId != null) 'callee_user_id': calleeUserId,
     });
   }
 
@@ -273,6 +277,10 @@ class ChatApi {
       'status': status,
       'sdp_answer': sdpAnswer,
     });
+  }
+
+  Future<void> sendCallIce(String callId, String candidate) async {
+    await _api.post('/v1/calls/$callId/ice', {'candidate': candidate});
   }
 
   Future<void> putKeyBundle(Map<String, dynamic> bundle) async {

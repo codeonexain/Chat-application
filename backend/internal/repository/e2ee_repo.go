@@ -44,6 +44,46 @@ func (r *E2EERepo) AddPrekeys(ctx context.Context, deviceID string, keys map[int
 	return nil
 }
 
+func (r *E2EERepo) UnusedPrekeyCount(ctx context.Context, deviceID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(*) FROM one_time_prekeys WHERE device_id = $1 AND consumed_at IS NULL
+	`, deviceID).Scan(&n)
+	return n, err
+}
+
+func (r *E2EERepo) BundlesForUser(ctx context.Context, userID string) ([]domain.DeviceKeyBundle, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT b.device_id, b.identity_key, b.signed_prekey_id, b.signed_prekey, b.signed_prekey_sig, b.registration_id, b.updated_at
+		FROM device_key_bundles b
+		JOIN devices d ON d.id = b.device_id
+		WHERE d.user_id = $1 AND d.status = 'active'
+		ORDER BY d.last_seen_at DESC NULLS LAST
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.DeviceKeyBundle, 0)
+	for rows.Next() {
+		var b domain.DeviceKeyBundle
+		if err := rows.Scan(&b.DeviceID, &b.IdentityKey, &b.SignedPrekeyID, &b.SignedPrekey, &b.SignedPrekeySig, &b.RegistrationID, &b.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (r *E2EERepo) AckSafetyNumber(ctx context.Context, userID, peerUserID, fingerprint string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO safety_number_acks (user_id, peer_user_id, fingerprint, acked_at)
+		VALUES ($1,$2,$3,NOW())
+		ON CONFLICT (user_id, peer_user_id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, acked_at = NOW()
+	`, userID, peerUserID, fingerprint)
+	return err
+}
+
 func (r *E2EERepo) BundleForUser(ctx context.Context, userID string) (domain.DeviceKeyBundle, error) {
 	var b domain.DeviceKeyBundle
 	err := r.db.QueryRow(ctx, `

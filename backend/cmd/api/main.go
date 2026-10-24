@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/relay/chat/internal/httpapi"
 	"github.com/relay/chat/internal/platform/health"
 	"github.com/relay/chat/internal/platform/logx"
+	"github.com/relay/chat/internal/platform/objectstore"
 	"github.com/relay/chat/internal/platform/postgres"
 	"github.com/relay/chat/internal/platform/queue"
 	"github.com/relay/chat/internal/platform/ratelimit"
@@ -96,6 +98,8 @@ func main() {
 	var presence *realtime.PresenceStore
 	if rdb != nil {
 		presence = realtime.NewPresenceStore(rdb)
+		hub.AttachRedis(rdb)
+		go realtime.RunHubBridge(context.Background(), rdb, hub, logger)
 	}
 	tickets := wsticket.New(2 * time.Minute)
 
@@ -111,6 +115,27 @@ func main() {
 	pushRepo := repository.NewPushRepo(db)
 	e2eeRepo := repository.NewE2EERepo(db)
 	statusRepo := repository.NewStatusCallRepo(db)
+	groupRepo := repository.NewGroupRepo(db)
+	reportRepo := repository.NewReportRepo(db)
+
+	var store objectstore.Store
+	if minioStore, err := objectstore.NewMinIO(cfg.MinioEndpoint, cfg.MinioAccessKey, cfg.MinioSecretKey, cfg.MinioBucket, cfg.MinioUseSSL); err != nil {
+		if cfg.RequireMinio {
+			logger.Error("minio client failed", "err", err)
+			os.Exit(1)
+		}
+		logger.Warn("minio client unavailable", "err", err)
+	} else {
+		if err := minioStore.EnsureBucket(ctx); err != nil {
+			if cfg.RequireMinio {
+				logger.Error("minio bucket failed", "err", err)
+				os.Exit(1)
+			}
+			logger.Warn("minio bucket unavailable", "err", err)
+		} else {
+			store = minioStore
+		}
+	}
 
 	authSvc := service.NewAuthService(users, devices, refresh, profiles, privacy, erasure, service.AuthConfig{
 		JWTSecret:     cfg.JWTSecret,
@@ -120,15 +145,17 @@ func main() {
 	})
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
 	pollRepo := repository.NewPollRepo(db)
-	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence).WithPolls(pollRepo)
-	publicBase := "http://localhost" + cfg.HTTPAddr
-	if cfg.HTTPAddr != "" && cfg.HTTPAddr[0] == ':' {
-		publicBase = "http://localhost" + cfg.HTTPAddr
-	}
-	mediaSvc := service.NewMediaService(mediaRepo, chatSvc, publicBase, logger)
+	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence).
+		WithPolls(pollRepo).
+		WithMedia(mediaRepo).
+		WithBus(bus).
+		WithGroups(groupRepo)
+	publicBase := getenvPublicBase(cfg.HTTPAddr)
+	mediaSvc := service.NewMediaService(mediaRepo, chatSvc, store, publicBase, logger)
 	pushSvc := service.NewPushService(pushRepo, logger)
-	e2eeSvc := service.NewE2EEService(e2eeRepo)
-	statusSvc := service.NewStatusCallService(statusRepo, chatSvc, hub)
+	e2eeSvc := service.NewE2EEService(e2eeRepo, hub)
+	statusSvc := service.NewStatusCallService(statusRepo, chatSvc, hub, bus, iceServersFromEnv())
+	safetySvc := service.NewSafetyService(reportRepo, chatRepo, erasure, mediaRepo, store)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -146,6 +173,7 @@ func main() {
 		Push:        pushSvc,
 		E2EE:        e2eeSvc,
 		StatusCall:  statusSvc,
+		Safety:      safetySvc,
 		Hub:         hub,
 		Presence:    presence,
 		Tickets:     tickets,
@@ -155,8 +183,8 @@ func main() {
 		Addr:              cfg.HTTPAddr,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		ReadTimeout:       120 * time.Second,
+		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -191,4 +219,37 @@ func findRepoRoot() string {
 		return "backend"
 	}
 	return "."
+}
+
+func getenvPublicBase(httpAddr string) string {
+	if v := os.Getenv("API_PUBLIC_BASE"); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	if httpAddr != "" && httpAddr[0] == ':' {
+		return "http://localhost" + httpAddr
+	}
+	return "http://localhost" + httpAddr
+}
+
+func iceServersFromEnv() []service.ICEServer {
+	urls := os.Getenv("TURN_URLS")
+	if urls == "" {
+		return nil
+	}
+	parts := strings.Split(urls, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return []service.ICEServer{{
+		URLs:       out,
+		Username:   os.Getenv("TURN_USERNAME"),
+		Credential: os.Getenv("TURN_CREDENTIAL"),
+	}}
 }

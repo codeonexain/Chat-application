@@ -45,6 +45,7 @@ type Message struct {
 	ClientMessageID      *string       `json:"client_message_id,omitempty"`
 	Seq                  int64         `json:"seq"`
 	Body                 string        `json:"body"`
+	Envelope             []byte        `json:"envelope,omitempty"`
 	ReplyToID            *string       `json:"reply_to_id,omitempty"`
 	ReplyPreview         *ReplyPreview `json:"reply_preview,omitempty"`
 	ForwardedFromID      *string       `json:"forwarded_from_id,omitempty"`
@@ -59,6 +60,14 @@ type Message struct {
 	MediaID              *string       `json:"media_id,omitempty"`
 	ExpiresAt            *time.Time    `json:"expires_at,omitempty"`
 	ViewOnce             bool          `json:"view_once,omitempty"`
+	PollOptions          []PollOption  `json:"poll_options,omitempty"`
+}
+
+type PollOption struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Position int    `json:"position"`
+	Votes    int64  `json:"votes"`
 }
 
 type DeliveryState string

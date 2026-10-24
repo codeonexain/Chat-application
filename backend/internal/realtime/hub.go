@@ -1,9 +1,12 @@
 package realtime
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"sync"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // Envelope is the wire format for websocket messages.
@@ -27,6 +30,7 @@ type Hub struct {
 	register   chan *Client
 	unregister chan *Client
 	broadcast  chan targeted
+	rdb        *redis.Client
 }
 
 type targeted struct {
@@ -89,11 +93,28 @@ func (h *Hub) Run() {
 func (h *Hub) Register(c *Client)   { h.register <- c }
 func (h *Hub) Unregister(c *Client) { h.unregister <- c }
 
+func (h *Hub) IsOnline(userID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.byUser[userID]) > 0
+}
+
 func (h *Hub) SendToUsers(userIDs []string, env Envelope) error {
 	data, err := json.Marshal(env)
 	if err != nil {
 		return err
 	}
 	h.broadcast <- targeted{userIDs: userIDs, data: data}
+	h.mu.RLock()
+	rdb := h.rdb
+	h.mu.RUnlock()
+	if rdb != nil {
+		_ = PublishFanout(context.Background(), rdb, userIDs, data)
+	}
 	return nil
+}
+
+// DeliverLocal injects already-marshaled bytes to local connections (cross-node fan-out).
+func (h *Hub) DeliverLocal(userIDs []string, data []byte) {
+	h.broadcast <- targeted{userIDs: userIDs, data: data}
 }

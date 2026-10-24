@@ -34,6 +34,7 @@ func handleWebSocket(
 	hub *realtime.Hub,
 	presence *realtime.PresenceStore,
 	chat *service.ChatService,
+	calls *service.StatusCallService,
 	allowOrigin string,
 	logger *slog.Logger,
 ) http.HandlerFunc {
@@ -74,7 +75,7 @@ func handleWebSocket(
 		chat.BroadcastPresence(r.Context(), userID, true)
 
 		go wsWritePump(conn, client)
-		wsReadPump(conn, hub, presence, chat, client, deviceID, logger)
+		wsReadPump(conn, hub, presence, chat, calls, client, deviceID, logger)
 	}
 }
 
@@ -88,6 +89,7 @@ func wsReadPump(
 	hub *realtime.Hub,
 	presence *realtime.PresenceStore,
 	chat *service.ChatService,
+	calls *service.StatusCallService,
 	client *realtime.Client,
 	deviceID string,
 	logger *slog.Logger,
@@ -196,6 +198,15 @@ func wsReadPump(
 			chat.TouchPresence(ctx, client.UserID)
 			if presence != nil {
 				_ = presence.Heartbeat(ctx, client.UserID)
+			}
+		case "call.ice":
+			var p struct {
+				CallID    string `json:"call_id"`
+				Candidate string `json:"candidate"`
+			}
+			_ = json.Unmarshal(in.Payload, &p)
+			if calls != nil && p.CallID != "" && p.Candidate != "" {
+				_ = calls.TrickleICE(ctx, client.UserID, p.CallID, p.Candidate)
 			}
 		default:
 			logger.Debug("unknown ws event", "type", in.Type)

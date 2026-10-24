@@ -174,7 +174,7 @@ func (s *ChatService) CreatePoll(ctx context.Context, in PollInput) (domain.Mess
 	if err != nil {
 		return domain.Message{}, err
 	}
-	_ = opts
+	msg.PollOptions = toDomainPollOpts(opts)
 	return msg, nil
 }
 
@@ -190,7 +190,25 @@ func (s *ChatService) VotePoll(ctx context.Context, userID, messageID, optionID 
 	if err != nil || !ok {
 		return ErrForbidden
 	}
-	return s.polls.Vote(ctx, optionID, userID)
+	if err := s.polls.Vote(ctx, optionID, userID); err != nil {
+		return err
+	}
+	opts, _ := s.polls.OptionsForMessage(ctx, messageID)
+	members, _ := s.chat.MemberIDs(ctx, msg.ConversationID)
+	raw, _ := json.Marshal(map[string]any{
+		"message_id": messageID,
+		"options":    toDomainPollOpts(opts),
+	})
+	_ = s.hub.SendToUsers(members, realtime.Envelope{Type: "poll.update", Payload: raw})
+	return nil
+}
+
+func toDomainPollOpts(opts []repository.PollOption) []domain.PollOption {
+	out := make([]domain.PollOption, 0, len(opts))
+	for _, o := range opts {
+		out = append(out, domain.PollOption{ID: o.ID, Label: o.Label, Position: o.Position, Votes: o.Votes})
+	}
+	return out
 }
 
 func (s *ChatService) ListMembers(ctx context.Context, userID, conversationID string) ([]string, error) {
@@ -229,7 +247,14 @@ func (s *ChatService) AddGroupMember(ctx context.Context, actorID, conversationI
 	if err != nil || (role != "owner" && role != "admin") {
 		return ErrForbidden
 	}
-	return s.chat.AddMember(ctx, conversationID, userID, "member")
+	if err := s.chat.AddMember(ctx, conversationID, userID, "member"); err != nil {
+		return err
+	}
+	_, _ = s.Send(ctx, SendInput{
+		ConversationID: conversationID, SenderID: actorID,
+		ClientMessageID: "sys-join-" + uuid.NewString(), Body: userID + " joined", MessageType: "system",
+	})
+	return nil
 }
 
 func (s *ChatService) RemoveGroupMember(ctx context.Context, actorID, conversationID, userID string) error {
@@ -240,5 +265,75 @@ func (s *ChatService) RemoveGroupMember(ctx context.Context, actorID, conversati
 	if actorID != userID && role != "owner" && role != "admin" {
 		return ErrForbidden
 	}
-	return s.chat.RemoveMember(ctx, conversationID, userID)
+	if err := s.chat.RemoveMember(ctx, conversationID, userID); err != nil {
+		return err
+	}
+	_, _ = s.Send(ctx, SendInput{
+		ConversationID: conversationID, SenderID: actorID,
+		ClientMessageID: "sys-leave-" + uuid.NewString(), Body: userID + " left", MessageType: "system",
+	})
+	return nil
+}
+
+func (s *ChatService) CreateInviteLink(ctx context.Context, actorID, conversationID string) (repository.GroupInvite, error) {
+	if s.groups == nil {
+		return repository.GroupInvite{}, ErrUnavailable
+	}
+	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
+	if err != nil || (role != "owner" && role != "admin") {
+		return repository.GroupInvite{}, ErrForbidden
+	}
+	return s.groups.CreateInvite(ctx, conversationID, actorID, nil, nil)
+}
+
+func (s *ChatService) JoinViaInvite(ctx context.Context, userID, token string) (string, string, error) {
+	if s.groups == nil {
+		return "", "", ErrUnavailable
+	}
+	convID, pending, err := s.groups.RedeemInvite(ctx, token, userID)
+	if err != nil {
+		if err == repository.ErrNotFound {
+			return "", "", ErrNotFound
+		}
+		return "", "", err
+	}
+	if pending {
+		return convID, "pending", nil
+	}
+	if err := s.chat.AddMember(ctx, convID, userID, "member"); err != nil {
+		return "", "", err
+	}
+	return convID, "joined", nil
+}
+
+func (s *ChatService) ListJoinRequests(ctx context.Context, actorID, conversationID string) ([]string, error) {
+	if s.groups == nil {
+		return nil, ErrUnavailable
+	}
+	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
+	if err != nil || (role != "owner" && role != "admin") {
+		return nil, ErrForbidden
+	}
+	return s.groups.ListJoinRequests(ctx, conversationID)
+}
+
+func (s *ChatService) ResolveJoinRequest(ctx context.Context, actorID, conversationID, userID string, approve bool) error {
+	if s.groups == nil {
+		return ErrUnavailable
+	}
+	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
+	if err != nil || (role != "owner" && role != "admin") {
+		return ErrForbidden
+	}
+	status := "rejected"
+	if approve {
+		status = "approved"
+	}
+	if err := s.groups.SetJoinRequest(ctx, conversationID, userID, status); err != nil {
+		return ErrNotFound
+	}
+	if approve {
+		return s.chat.AddMember(ctx, conversationID, userID, "member")
+	}
+	return nil
 }

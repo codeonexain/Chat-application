@@ -64,10 +64,16 @@ func CORS(allowOrigins []string) func(http.Handler) http.Handler {
 }
 
 func BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
+	const mediaUploadLimit = 64 << 20
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Body != nil {
-				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+				limit := maxBytes
+				// Media byte upload needs a higher cap than JSON APIs.
+				if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/v1/media/") && strings.HasSuffix(r.URL.Path, "/upload") {
+					limit = mediaUploadLimit
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
 			}
 			next.ServeHTTP(w, r)
 		})

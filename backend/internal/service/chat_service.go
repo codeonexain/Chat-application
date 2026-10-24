@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/relay/chat/internal/domain"
+	"github.com/relay/chat/internal/platform/queue"
 	"github.com/relay/chat/internal/realtime"
 	"github.com/relay/chat/internal/repository"
 )
@@ -21,8 +22,11 @@ type ChatService struct {
 	blocks   *repository.BlockRepo
 	privacy  *repository.PrivacyRepo
 	polls    *repository.PollRepo
+	media    *repository.MediaRepo
+	groups   *repository.GroupRepo
 	hub      *realtime.Hub
 	presence *realtime.PresenceStore
+	bus      *queue.Bus
 }
 
 func NewChatService(
@@ -41,6 +45,21 @@ func NewChatService(
 
 func (s *ChatService) WithPolls(polls *repository.PollRepo) *ChatService {
 	s.polls = polls
+	return s
+}
+
+func (s *ChatService) WithMedia(media *repository.MediaRepo) *ChatService {
+	s.media = media
+	return s
+}
+
+func (s *ChatService) WithBus(bus *queue.Bus) *ChatService {
+	s.bus = bus
+	return s
+}
+
+func (s *ChatService) WithGroups(groups *repository.GroupRepo) *ChatService {
+	s.groups = groups
 	return s
 }
 
@@ -114,6 +133,7 @@ type SendInput struct {
 	SenderDeviceID  string
 	ClientMessageID string
 	Body            string
+	Envelope        []byte
 	ReplyToID       *string
 	ForwardedFromID *string
 	MediaID         *string
@@ -126,7 +146,7 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 	if in.ClientMessageID == "" {
 		return domain.Message{}, ErrValidation
 	}
-	if in.MediaID == nil && body == "" {
+	if in.MediaID == nil && body == "" && len(in.Envelope) == 0 {
 		return domain.Message{}, ErrValidation
 	}
 	if utf8.RuneCountInString(body) > 4000 {
@@ -138,6 +158,21 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 	}
 	if !ok {
 		return domain.Message{}, ErrForbidden
+	}
+	if in.MediaID != nil {
+		if s.media == nil {
+			return domain.Message{}, ErrValidation
+		}
+		m, err := s.media.ByID(ctx, *in.MediaID)
+		if err != nil {
+			return domain.Message{}, ErrNotFound
+		}
+		if m.OwnerUserID != in.SenderID {
+			return domain.Message{}, ErrForbidden
+		}
+		if m.Status != "uploaded" && m.Status != "attached" {
+			return domain.Message{}, ErrValidation
+		}
 	}
 	if in.ReplyToID != nil {
 		ref, err := s.chat.ByID(ctx, *in.ReplyToID)
@@ -151,8 +186,10 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 		}
 	}
 
-	if existing, err := s.chat.ByClientID(ctx, in.SenderDeviceID, in.ClientMessageID); err == nil {
-		return s.enrichOne(ctx, in.SenderID, existing)
+	if in.SenderDeviceID != "" {
+		if existing, err := s.chat.ByClientID(ctx, in.SenderDeviceID, in.ClientMessageID); err == nil {
+			return s.enrichOne(ctx, in.SenderID, existing)
+		}
 	}
 
 	members, err := s.chat.MemberIDs(ctx, in.ConversationID)
@@ -168,7 +205,6 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 		}
 	}
 
-	deviceID := in.SenderDeviceID
 	clientID := in.ClientMessageID
 	msgType := in.MessageType
 	if msgType == "" {
@@ -178,18 +214,30 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 			msgType = "text"
 		}
 	}
+	var devicePtr *string
+	if in.SenderDeviceID != "" {
+		d := in.SenderDeviceID
+		devicePtr = &d
+	}
+	var expiresAt *time.Time
+	if secs, err := s.chat.DisappearingSeconds(ctx, in.ConversationID); err == nil && secs > 0 {
+		t := time.Now().UTC().Add(time.Duration(secs) * time.Second)
+		expiresAt = &t
+	}
 	msg := domain.Message{
 		ID:              uuid.NewString(),
 		ConversationID:  in.ConversationID,
 		SenderID:        in.SenderID,
-		SenderDeviceID:  &deviceID,
+		SenderDeviceID:  devicePtr,
 		ClientMessageID: &clientID,
 		Body:            body,
+		Envelope:        in.Envelope,
 		ReplyToID:       in.ReplyToID,
 		ForwardedFromID: in.ForwardedFromID,
 		MediaID:         in.MediaID,
 		MessageType:     msgType,
 		ViewOnce:        in.ViewOnce,
+		ExpiresAt:       expiresAt,
 		CreatedAt:       time.Now().UTC(),
 	}
 	msg, err = s.chat.InsertMessage(ctx, msg)
@@ -198,6 +246,9 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 			return s.enrichOne(ctx, in.SenderID, existing)
 		}
 		return domain.Message{}, err
+	}
+	if in.MediaID != nil && s.media != nil {
+		_ = s.media.MarkAttached(ctx, *in.MediaID)
 	}
 
 	for _, mid := range members {
@@ -211,7 +262,43 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 	msg.DeliveryState = domain.DeliverySent
 	raw, _ := json.Marshal(msg)
 	_ = s.hub.SendToUsers(members, realtime.Envelope{Type: "message.new", Payload: raw})
+	s.notifyOffline(ctx, in.ConversationID, in.SenderID, msg.ID, members)
 	return msg, nil
+}
+
+func (s *ChatService) notifyOffline(ctx context.Context, conversationID, senderID, messageID string, members []string) {
+	if s.bus == nil {
+		return
+	}
+	for _, mid := range members {
+		if mid == senderID {
+			continue
+		}
+		if muted, _ := s.chat.IsMuted(ctx, conversationID, mid); muted {
+			continue
+		}
+		online := false
+		if s.hub != nil && s.hub.IsOnline(mid) {
+			online = true
+		}
+		if !online && s.presence != nil {
+			if on, err := s.presence.IsOnline(ctx, mid); err == nil && on {
+				online = true
+			}
+		}
+		if online {
+			continue
+		}
+		payload, _ := json.Marshal(map[string]string{
+			"user_id":         mid,
+			"conversation_id": conversationID,
+			"message_id":      messageID,
+			"collapse_key":    conversationID,
+			"title":           "Relay",
+			"body":            "New message",
+		})
+		_ = s.bus.Publish(queue.SubjectPushNotify, payload)
+	}
 }
 
 func (s *ChatService) ListMessages(ctx context.Context, userID, conversationID string, afterSeq int64, limit int) ([]domain.Message, error) {
@@ -286,6 +373,11 @@ func (s *ChatService) enrichMessages(ctx context.Context, viewerID string, msgs 
 		}
 		if msgs[i].ForwardedFromID != nil {
 			msgs[i].Forwarded = true
+		}
+		if s.polls != nil {
+			if opts, err := s.polls.OptionsForMessage(ctx, msgs[i].ID); err == nil && len(opts) > 0 {
+				msgs[i].PollOptions = toDomainPollOpts(opts)
+			}
 		}
 	}
 	return msgs, nil
@@ -379,6 +471,11 @@ func (s *ChatService) MarkRead(ctx context.Context, userID, conversationID strin
 		return err
 	}
 	_ = s.chat.MarkDeliveriesRead(ctx, conversationID, userID, seq)
+	if ids, err := s.chat.ConsumeViewOnce(ctx, conversationID, userID, seq); err == nil && len(ids) > 0 {
+		members, _ := s.chat.MemberIDs(ctx, conversationID)
+		raw, _ := json.Marshal(map[string]any{"conversation_id": conversationID, "message_ids": ids})
+		_ = s.hub.SendToUsers(members, realtime.Envelope{Type: "message.view_once_cleared", Payload: raw})
+	}
 
 	broadcast := true
 	if s.privacy != nil {

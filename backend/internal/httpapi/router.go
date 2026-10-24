@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.4.0"
+const APIVersion = "0.5.0"
 
 type Dependencies struct {
 	Config      config.Config
@@ -28,6 +28,7 @@ type Dependencies struct {
 	Push        *service.PushService
 	E2EE        *service.E2EEService
 	StatusCall  *service.StatusCallService
+	Safety      *service.SafetyService
 	Hub         *realtime.Hub
 	Presence    *realtime.PresenceStore
 	Tickets     *wsticket.Store
@@ -52,7 +53,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	r.Get("/swagger", handleSwaggerUI())
 
 	if deps.Tickets != nil && deps.Hub != nil && deps.Chat != nil {
-		r.Get("/v1/ws", handleWebSocket(deps.Tickets, deps.Hub, deps.Presence, deps.Chat, deps.Config.WSAllowOrigin, deps.Logger))
+		r.Get("/v1/ws", handleWebSocket(deps.Tickets, deps.Hub, deps.Presence, deps.Chat, deps.StatusCall, deps.Config.WSAllowOrigin, deps.Logger))
 	}
 
 	if deps.Auth != nil && deps.Account != nil {
@@ -85,6 +86,10 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/conversations/direct", handleCreateDirect(deps.Chat))
 					r.Post("/conversations/groups", handleCreateGroup(deps.Chat))
 					r.Patch("/conversations/{id}", handlePatchConversation(deps.Chat))
+					r.Post("/conversations/{id}/invite-links", handleInviteCreate(deps.Chat))
+					r.Get("/conversations/{id}/join-requests", handleJoinRequests(deps.Chat))
+					r.Post("/conversations/{id}/join-requests/{userId}/approve", handleJoinResolve(deps.Chat, true))
+					r.Post("/conversations/{id}/join-requests/{userId}/reject", handleJoinResolve(deps.Chat, false))
 					r.Post("/conversations/{id}/members/{userId}", handleGroupMember(deps.Chat, true))
 					r.Delete("/conversations/{id}/members/{userId}", handleGroupMember(deps.Chat, false))
 					r.Get("/conversations/{id}/messages", handleListMessages(deps.Chat))
@@ -92,6 +97,7 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/conversations/{id}/polls", handleCreatePoll(deps.Chat))
 					r.Get("/conversations/{id}/members", handleListMembers(deps.Chat))
 					r.Post("/conversations/{id}/read", handleRead(deps.Chat))
+					r.Post("/joins", handleInviteJoin(deps.Chat))
 					r.Post("/messages/{messageId}/vote", handleVotePoll(deps.Chat))
 					r.Patch("/messages/{messageId}", handleEditMessage(deps.Chat))
 					r.Delete("/messages/{messageId}", handleDeleteMessage(deps.Chat))
@@ -108,8 +114,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				if deps.Media != nil {
 					r.Post("/media/upload-url", handleMediaCreate(deps.Media))
+					r.Put("/media/{id}/upload", handleMediaUpload(deps.Media))
 					r.Post("/media/{id}/complete", handleMediaComplete(deps.Media))
 					r.Get("/media/{id}", handleMediaGet(deps.Media))
+					r.Get("/media/{id}/download", handleMediaDownload(deps.Media))
 				}
 				if deps.Push != nil {
 					r.Post("/push/tokens", handlePushRegister(deps.Push))
@@ -118,6 +126,8 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Put("/devices/me/keys", handleE2EEBundlePut(deps.E2EE))
 					r.Post("/devices/me/prekeys", handleE2EEPrekeys(deps.E2EE))
 					r.Get("/users/{userId}/key-bundle", handleE2EEUserBundle(deps.E2EE))
+					r.Get("/users/{userId}/key-bundles", handleE2EEBundlesList(deps.E2EE))
+					r.Post("/safety-numbers/ack", handleSafetyAck(deps.E2EE))
 				}
 				if deps.StatusCall != nil {
 					r.Get("/status", handleStatusFeed(deps.StatusCall))
@@ -125,7 +135,12 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/status/{id}/view", handleStatusView(deps.StatusCall))
 					r.Post("/calls", handleCallStart(deps.StatusCall))
 					r.Post("/calls/{id}", handleCallUpdate(deps.StatusCall))
+					r.Post("/calls/{id}/ice", handleCallICE(deps.StatusCall))
 					r.Post("/conversations/{id}/disappearing", handleDisappearing(deps.StatusCall))
+				}
+				if deps.Safety != nil {
+					r.Post("/reports", handleReport(deps.Safety))
+					r.Get("/account/export", handleAccountExport(deps.Safety))
 				}
 			})
 		})

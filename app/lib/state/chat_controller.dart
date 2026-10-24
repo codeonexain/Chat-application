@@ -539,6 +539,15 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> sendCallIce(String callId, String candidate) async {
+    try {
+      await _api.sendCallIce(callId, candidate);
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+    }
+  }
+
   void clearIncomingCall() {
     incomingCall = null;
     notifyListeners();

@@ -24,6 +24,7 @@ var (
 	ErrForbidden          = errors.New("forbidden")
 	ErrNotFound           = errors.New("not found")
 	ErrAccountDisabled    = errors.New("account disabled")
+	ErrUnavailable        = errors.New("service unavailable")
 )
 
 var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)

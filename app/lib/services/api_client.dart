@@ -36,6 +36,30 @@ class ApiClient {
 
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
+  /// Raw byte upload (media PUT). Path may be absolute upload_url or relative.
+  Future<void> putBytes(String pathOrUrl, List<int> bytes, String contentType) async {
+    final uri = pathOrUrl.startsWith('http')
+        ? Uri.parse(pathOrUrl)
+        : Uri.parse('$baseUrl$pathOrUrl');
+    final headers = <String, String>{
+      'Content-Type': contentType,
+      'Accept': 'application/json',
+    };
+    final token = await getAccessToken?.call();
+    if (token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    final res = await http.put(uri, headers: headers, body: bytes).timeout(
+      const Duration(seconds: 120),
+    );
+    if (res.statusCode == 401) {
+      await onUnauthorized?.call();
+    }
+    if (res.statusCode >= 400) {
+      throw ApiException('Upload failed', statusCode: res.statusCode);
+    }
+  }
+
   Future<Map<String, dynamic>> _send(
     String method,
     String path, {
