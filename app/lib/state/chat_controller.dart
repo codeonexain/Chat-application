@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import '../models/chat_message.dart';
 import '../models/conversation.dart';
 import '../services/api_client.dart';
 import '../services/chat_api.dart';
+import '../services/e2ee/e2ee_client.dart';
 import '../services/realtime_client.dart';
 import '../services/session_bootstrap.dart';
 
@@ -25,17 +27,21 @@ class IncomingCall {
 }
 
 class ChatController extends ChangeNotifier {
-  ChatController(this._api) {
+  ChatController(this._api, {String? Function()? getDeviceId}) {
+    _getDeviceId = getDeviceId;
+    _e2ee = E2EEClient(_api);
     _rt = RealtimeClient(
       getTicket: _api.wsTicket,
       onEvent: _onRealtime,
     );
-    _bootstrap = SessionBootstrap(_api);
+    _bootstrap = SessionBootstrap(_api, _e2ee);
   }
 
   final ChatApi _api;
+  late final E2EEClient _e2ee;
   late final RealtimeClient _rt;
   late final SessionBootstrap _bootstrap;
+  String? Function()? _getDeviceId;
 
   List<Conversation> conversations = [];
   List<ChatMessage> activeMessages = [];
@@ -48,8 +54,10 @@ class ChatController extends ChangeNotifier {
   String? peerPresenceLabel;
   ChatMessage? replyTo;
   IncomingCall? incomingCall;
+  bool e2eeEnabled = true;
 
   ChatApi get api => _api;
+  E2EEClient get e2ee => _e2ee;
   RealtimeClient get realtime => _rt;
 
   Future<void> connectRealtime() => _rt.connect();
@@ -59,17 +67,11 @@ class ChatController extends ChangeNotifier {
     switch (type) {
       case 'message.new':
       case 'message.ack':
-        final msg = ChatMessage.fromJson(payload, myUserId: myUserId);
-        if (msg.conversationId == activeConversationId) {
-          if (!activeMessages.any((m) => m.id == msg.id)) {
-            activeMessages = [...activeMessages, msg];
-          }
-          if (!msg.mine) {
-            _api.markDelivered(msg.id);
-            _rt.send('receipt.delivered', {'message_id': msg.id});
-          }
-        }
-        loadForUser();
+        _ingestRealtimeMessage(payload);
+      case 'device.key_change':
+        debugPrint('peer key change: ${payload['user_id']}');
+      case 'keys.prekeys.low':
+        debugPrint('prekeys low: ${payload['remaining']}');
       case 'message.edited':
       case 'message.deleted':
         final msg = ChatMessage.fromJson(payload, myUserId: myUserId);
@@ -136,7 +138,60 @@ class ChatController extends ChangeNotifier {
     myUserId = user.id;
     await loadForUser();
     await connectRealtime();
-    await _bootstrap.run();
+    final deviceId = _getDeviceId?.call() ?? 'local-device';
+    await _bootstrap.run(userId: user.id, deviceId: deviceId);
+  }
+
+  Future<void> _ingestRealtimeMessage(Map<String, dynamic> payload) async {
+    var msg = ChatMessage.fromJson(payload, myUserId: myUserId);
+    msg = await _maybeDecrypt(msg);
+    if (msg.conversationId == activeConversationId) {
+      if (!activeMessages.any((m) => m.id == msg.id)) {
+        activeMessages = [...activeMessages, msg];
+      }
+      if (!msg.mine) {
+        _api.markDelivered(msg.id);
+        _rt.send('receipt.delivered', {'message_id': msg.id});
+      }
+    }
+    await loadForUser();
+    notifyListeners();
+  }
+
+  Future<ChatMessage> _maybeDecrypt(ChatMessage msg) async {
+    if (msg.mine || msg.body.isNotEmpty || msg.envelopeB64 == null) {
+      return msg;
+    }
+    if (!_e2ee.ready) return msg;
+    try {
+      final plain = await _e2ee.decryptEnvelope(
+        senderUserId: msg.senderId,
+        envelopeBytes: base64Decode(msg.envelopeB64!),
+      );
+      if (plain != null) {
+        return msg.copyWith(body: plain);
+      }
+    } catch (e) {
+      debugPrint('decrypt message ${msg.id}: $e');
+    }
+    return msg.copyWith(body: '🔒 Encrypted message');
+  }
+
+  Future<List<ChatMessage>> _decryptAll(List<ChatMessage> msgs) async {
+    final out = <ChatMessage>[];
+    for (final m in msgs) {
+      out.add(await _maybeDecrypt(m));
+    }
+    return out;
+  }
+
+  String? _peerUserIdForActive() {
+    final id = activeConversationId;
+    if (id == null) return null;
+    final match = conversations.where((c) => c.id == id);
+    if (match.isEmpty) return null;
+    final peer = match.first.peerUserId;
+    return peer.isEmpty ? null : peer;
   }
 
   Future<void> loadForUser() async {
@@ -203,8 +258,8 @@ class ChatController extends ChangeNotifier {
     final conversationId = activeConversationId;
     final userId = myUserId;
     if (conversationId == null || userId == null) return;
-    activeMessages =
-        await _api.listMessages(conversationId, myUserId: userId);
+    final raw = await _api.listMessages(conversationId, myUserId: userId);
+    activeMessages = await _decryptAll(raw);
   }
 
   Future<void> searchInChat(String query) async {
@@ -254,14 +309,29 @@ class ChatController extends ChangeNotifier {
     final replyId = replyTo?.id;
     replyTo = null;
     try {
+      String? envelopeB64;
+      var sendBody = body;
+      final peer = _peerUserIdForActive();
+      if (e2eeEnabled && _e2ee.ready && peer != null) {
+        try {
+          final env = await _e2ee.encryptForUser(peer, body);
+          envelopeB64 = base64Encode(env);
+          sendBody = ''; // server stores ciphertext only
+        } catch (e) {
+          debugPrint('e2ee encrypt fallback to plaintext: $e');
+        }
+      }
       final msg = await _api.send(
         conversationId: conversationId,
-        body: body,
+        body: sendBody,
         myUserId: userId,
         replyToId: replyId,
+        envelopeB64: envelopeB64,
       );
-      if (!activeMessages.any((m) => m.id == msg.id)) {
-        activeMessages = [...activeMessages, msg];
+      // Show local plaintext for sender even when body was cleared.
+      final local = msg.copyWith(body: body);
+      if (!activeMessages.any((m) => m.id == local.id)) {
+        activeMessages = [...activeMessages, local];
       }
       conversations = await _api.listConversations();
       error = null;

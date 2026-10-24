@@ -70,7 +70,8 @@ func BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 			if r.Body != nil {
 				limit := maxBytes
 				// Media byte upload needs a higher cap than JSON APIs.
-				if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/v1/media/") && strings.HasSuffix(r.URL.Path, "/upload") {
+				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/upload") &&
+					(strings.Contains(r.URL.Path, "/v1/media/") || strings.Contains(r.URL.Path, "/v1/backups/")) {
 					limit = mediaUploadLimit
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, limit)

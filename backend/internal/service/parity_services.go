@@ -233,17 +233,33 @@ func (s *PushService) NotifyUsers(ctx context.Context, userIDs []string, title, 
 }
 
 type E2EEService struct {
-	keys *repository.E2EERepo
-	hub  *realtime.Hub
+	keys    *repository.E2EERepo
+	chat    *repository.ChatRepo
+	backups *repository.BackupRepo
+	store   objectstore.Store
+	base    string
+	hub     *realtime.Hub
 }
 
 func NewE2EEService(keys *repository.E2EERepo, hub *realtime.Hub) *E2EEService {
 	return &E2EEService{keys: keys, hub: hub}
 }
 
+func (s *E2EEService) WithChat(chat *repository.ChatRepo) *E2EEService {
+	s.chat = chat
+	return s
+}
+
+func (s *E2EEService) WithBackups(backups *repository.BackupRepo, store objectstore.Store, publicBase string) *E2EEService {
+	s.backups = backups
+	s.store = store
+	s.base = strings.TrimRight(publicBase, "/")
+	return s
+}
+
 func (s *E2EEService) PutBundle(ctx context.Context, userID, deviceID string, b domain.DeviceKeyBundle) error {
 	b.DeviceID = deviceID
-	if b.IdentityKey == "" || b.SignedPrekey == "" {
+	if b.IdentityKey == "" || b.SignedPrekey == "" || b.RegistrationID <= 0 {
 		return ErrValidation
 	}
 	if err := s.keys.UpsertBundle(ctx, b); err != nil {
@@ -251,7 +267,11 @@ func (s *E2EEService) PutBundle(ctx context.Context, userID, deviceID string, b 
 	}
 	if s.hub != nil {
 		raw, _ := json.Marshal(map[string]string{"user_id": userID, "device_id": deviceID})
-		_ = s.hub.SendToUsers([]string{userID}, realtime.Envelope{Type: "device.key_change", Payload: raw})
+		targets := []string{userID}
+		if peers, err := s.keys.PeerUserIDsSharingChats(ctx, userID); err == nil {
+			targets = append(targets, peers...)
+		}
+		_ = s.hub.SendToUsers(targets, realtime.Envelope{Type: "device.key_change", Payload: raw})
 	}
 	return nil
 }
@@ -284,11 +304,134 @@ func (s *E2EEService) ListUserBundles(ctx context.Context, userID string) ([]dom
 	return s.keys.BundlesForUser(ctx, userID)
 }
 
+func (s *E2EEService) BundlesForEncrypt(ctx context.Context, userID string) ([]domain.DeviceKeyBundle, error) {
+	list, err := s.keys.BundlesForEncrypt(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, ErrNotFound
+	}
+	if s.hub != nil {
+		for _, b := range list {
+			if n, err := s.keys.UnusedPrekeyCount(ctx, b.DeviceID); err == nil && n < 10 {
+				raw, _ := json.Marshal(map[string]any{"device_id": b.DeviceID, "remaining": n})
+				_ = s.hub.SendToUsers([]string{userID}, realtime.Envelope{Type: "keys.prekeys.low", Payload: raw})
+			}
+		}
+	}
+	return list, nil
+}
+
 func (s *E2EEService) AckSafetyNumber(ctx context.Context, userID, peerUserID, fingerprint string) error {
 	if peerUserID == "" || fingerprint == "" {
 		return ErrValidation
 	}
 	return s.keys.AckSafetyNumber(ctx, userID, peerUserID, fingerprint)
+}
+
+func (s *E2EEService) SetConversationE2EE(ctx context.Context, userID, conversationID string, required bool) error {
+	if s.chat == nil {
+		return ErrUnavailable
+	}
+	ok, err := s.chat.IsMember(ctx, conversationID, userID)
+	if err != nil || !ok {
+		return ErrForbidden
+	}
+	return s.chat.SetE2EERequired(ctx, conversationID, required)
+}
+
+func (s *E2EEService) CreateBackup(ctx context.Context, userID, deviceID, contentType, label string) (repository.EncryptedBackup, error) {
+	if s.backups == nil || s.store == nil {
+		return repository.EncryptedBackup{}, ErrUnavailable
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	id := uuid.NewString()
+	key := path.Join("backups", userID, id)
+	dev := deviceID
+	b := repository.NewPendingBackup(userID, &dev, key, contentType, label)
+	b.ID = id
+	if err := s.backups.Create(ctx, b); err != nil {
+		return repository.EncryptedBackup{}, err
+	}
+	b.UploadURL = fmt.Sprintf("%s/v1/backups/%s/upload", s.base, id)
+	b.DownloadURL = fmt.Sprintf("%s/v1/backups/%s/download", s.base, id)
+	return b, nil
+}
+
+func (s *E2EEService) UploadBackup(ctx context.Context, userID, backupID string, r io.Reader, size int64) (repository.EncryptedBackup, error) {
+	if s.backups == nil || s.store == nil {
+		return repository.EncryptedBackup{}, ErrUnavailable
+	}
+	b, err := s.backups.ByID(ctx, backupID, userID)
+	if err != nil {
+		return repository.EncryptedBackup{}, ErrNotFound
+	}
+	if size < 0 {
+		size = -1
+	}
+	if size > objectstore.MaxObjectBytes {
+		return repository.EncryptedBackup{}, ErrValidation
+	}
+	limited := io.LimitReader(r, objectstore.MaxObjectBytes+1)
+	if err := s.store.Put(ctx, b.StorageKey, b.ContentType, limited, size); err != nil {
+		return repository.EncryptedBackup{}, err
+	}
+	head, _, err := s.store.Head(ctx, b.StorageKey)
+	if err != nil {
+		return repository.EncryptedBackup{}, err
+	}
+	_ = s.backups.UpdateSize(ctx, backupID, head)
+	b.ByteSize = head
+	b.DownloadURL = fmt.Sprintf("%s/v1/backups/%s/download", s.base, backupID)
+	return b, nil
+}
+
+func (s *E2EEService) OpenBackup(ctx context.Context, userID, backupID string) (io.ReadCloser, repository.EncryptedBackup, error) {
+	if s.backups == nil || s.store == nil {
+		return nil, repository.EncryptedBackup{}, ErrUnavailable
+	}
+	b, err := s.backups.ByID(ctx, backupID, userID)
+	if err != nil {
+		return nil, repository.EncryptedBackup{}, ErrNotFound
+	}
+	rc, ct, size, err := s.store.Get(ctx, b.StorageKey)
+	if err != nil {
+		return nil, repository.EncryptedBackup{}, ErrNotFound
+	}
+	if ct != "" {
+		b.ContentType = ct
+	}
+	b.ByteSize = size
+	return rc, b, nil
+}
+
+func (s *E2EEService) ListBackups(ctx context.Context, userID string) ([]repository.EncryptedBackup, error) {
+	if s.backups == nil {
+		return nil, ErrUnavailable
+	}
+	list, err := s.backups.List(ctx, userID, 20)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		list[i].DownloadURL = fmt.Sprintf("%s/v1/backups/%s/download", s.base, list[i].ID)
+	}
+	return list, nil
+}
+
+func (s *E2EEService) LatestBackup(ctx context.Context, userID string) (repository.EncryptedBackup, error) {
+	if s.backups == nil {
+		return repository.EncryptedBackup{}, ErrUnavailable
+	}
+	b, err := s.backups.Latest(ctx, userID)
+	if err != nil {
+		return repository.EncryptedBackup{}, ErrNotFound
+	}
+	b.DownloadURL = fmt.Sprintf("%s/v1/backups/%s/download", s.base, b.ID)
+	return b, nil
 }
 
 type ICEServer struct {

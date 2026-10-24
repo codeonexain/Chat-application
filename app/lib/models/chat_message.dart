@@ -61,6 +61,7 @@ class ChatMessage {
     this.reactions = const [],
     this.messageType = 'text',
     this.mediaId,
+    this.envelopeB64,
   });
 
   final String id;
@@ -81,6 +82,8 @@ class ChatMessage {
   final List<MessageReaction> reactions;
   final String messageType;
   final String? mediaId;
+  /// Opaque E2EE envelope (base64) when body is empty server-side.
+  final String? envelopeB64;
 
   bool get deletedForEveryone => deletedForEveryoneAt != null;
 
@@ -98,6 +101,7 @@ class ChatMessage {
     bool? starred,
     List<MessageReaction>? reactions,
     ReplyPreview? replyPreview,
+    String? envelopeB64,
   }) {
     return ChatMessage(
       id: id,
@@ -119,6 +123,7 @@ class ChatMessage {
       reactions: reactions ?? this.reactions,
       messageType: messageType,
       mediaId: mediaId,
+      envelopeB64: envelopeB64 ?? this.envelopeB64,
     );
   }
 
@@ -131,6 +136,12 @@ class ChatMessage {
         .cast<Map<String, dynamic>>()
         .map(MessageReaction.fromJson)
         .toList();
+    // Go json.Marshal encodes []byte as base64 string.
+    final env = json['envelope'];
+    String? envelopeB64;
+    if (env is String && env.isNotEmpty) {
+      envelopeB64 = env;
+    }
     return ChatMessage(
       id: json['id'] as String,
       conversationId: json['conversation_id'] as String? ?? '',
@@ -155,6 +166,7 @@ class ChatMessage {
       reactions: rx,
       messageType: json['message_type'] as String? ?? 'text',
       mediaId: json['media_id'] as String?,
+      envelopeB64: envelopeB64,
     );
   }
 }

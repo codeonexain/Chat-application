@@ -434,6 +434,100 @@ func handleE2EEBundlesList(e2ee *service.E2EEService) http.HandlerFunc {
 	}
 }
 
+func handleE2EEBundlesEncrypt(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		list, err := e2ee.BundlesForEncrypt(r.Context(), chi.URLParam(r, "userId"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"bundles": list})
+	}
+}
+
+func handleConversationE2EE(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Required bool `json:"required"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		if err := e2ee.SetConversationE2EE(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.Required); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"e2ee_required": req.Required})
+	}
+}
+
+func handleBackupCreate(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ContentType string `json:"content_type"`
+			Label       string `json:"label"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		b, err := e2ee.CreateBackup(r.Context(), UserID(r.Context()), DeviceID(r.Context()), req.ContentType, req.Label)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusCreated, b)
+	}
+}
+
+func handleBackupUpload(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := e2ee.UploadBackup(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), r.Body, r.ContentLength)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, b)
+	}
+}
+
+func handleBackupDownload(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rc, b, err := e2ee.OpenBackup(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		defer rc.Close()
+		w.Header().Set("Content-Type", b.ContentType)
+		if b.ByteSize > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(b.ByteSize, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, rc)
+	}
+}
+
+func handleBackupList(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		list, err := e2ee.ListBackups(r.Context(), UserID(r.Context()))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"backups": list})
+	}
+}
+
+func handleBackupLatest(e2ee *service.E2EEService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b, err := e2ee.LatestBackup(r.Context(), UserID(r.Context()))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, b)
+	}
+}
+
 func handleSafetyAck(e2ee *service.E2EEService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

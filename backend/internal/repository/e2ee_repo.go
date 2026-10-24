@@ -52,6 +52,25 @@ func (r *E2EERepo) UnusedPrekeyCount(ctx context.Context, deviceID string) (int,
 	return n, err
 }
 
+func (r *E2EERepo) ConsumeOTK(ctx context.Context, deviceID string) (int, string, error) {
+	var keyID int
+	var pub string
+	err := r.db.QueryRow(ctx, `
+		UPDATE one_time_prekeys SET consumed_at = NOW()
+		WHERE device_id = $1 AND key_id = (
+			SELECT key_id FROM one_time_prekeys
+			WHERE device_id = $1 AND consumed_at IS NULL
+			ORDER BY key_id ASC LIMIT 1
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING key_id, public_key
+	`, deviceID).Scan(&keyID, &pub)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", ErrNotFound
+	}
+	return keyID, pub, err
+}
+
 func (r *E2EERepo) BundlesForUser(ctx context.Context, userID string) ([]domain.DeviceKeyBundle, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT b.device_id, b.identity_key, b.signed_prekey_id, b.signed_prekey, b.signed_prekey_sig, b.registration_id, b.updated_at
@@ -71,6 +90,45 @@ func (r *E2EERepo) BundlesForUser(ctx context.Context, userID string) ([]domain.
 			return nil, err
 		}
 		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// BundlesForEncrypt returns all active device bundles with a consumed OTK when available.
+func (r *E2EERepo) BundlesForEncrypt(ctx context.Context, userID string) ([]domain.DeviceKeyBundle, error) {
+	list, err := r.BundlesForUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if id, pub, err := r.ConsumeOTK(ctx, list[i].DeviceID); err == nil {
+			list[i].OneTimePrekey = &struct {
+				KeyID     int    `json:"key_id"`
+				PublicKey string `json:"public_key"`
+			}{KeyID: id, PublicKey: pub}
+		}
+	}
+	return list, nil
+}
+
+func (r *E2EERepo) PeerUserIDsSharingChats(ctx context.Context, userID string) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT DISTINCT cm2.user_id::text
+		FROM conversation_members cm1
+		JOIN conversation_members cm2 ON cm2.conversation_id = cm1.conversation_id
+		WHERE cm1.user_id = $1 AND cm2.user_id <> $1
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

@@ -153,7 +153,10 @@ func main() {
 	publicBase := getenvPublicBase(cfg.HTTPAddr)
 	mediaSvc := service.NewMediaService(mediaRepo, chatSvc, store, publicBase, logger)
 	pushSvc := service.NewPushService(pushRepo, logger)
-	e2eeSvc := service.NewE2EEService(e2eeRepo, hub)
+	backupRepo := repository.NewBackupRepo(db)
+	e2eeSvc := service.NewE2EEService(e2eeRepo, hub).
+		WithChat(chatRepo).
+		WithBackups(backupRepo, store, publicBase)
 	statusSvc := service.NewStatusCallService(statusRepo, chatSvc, hub, bus, iceServersFromEnv())
 	safetySvc := service.NewSafetyService(reportRepo, chatRepo, erasure, mediaRepo, store)
 

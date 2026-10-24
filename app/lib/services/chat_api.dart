@@ -87,10 +87,12 @@ class ChatApi {
     String? mediaId,
     String? messageType,
     bool viewOnce = false,
+    String? envelopeB64,
   }) async {
     final res = await _api.post('/v1/conversations/$conversationId/messages', {
       'client_message_id': clientMessageId ?? _uuid.v4(),
       'body': body,
+      if (envelopeB64 != null) 'envelope': envelopeB64,
       if (replyToId != null) 'reply_to_id': replyToId,
       if (mediaId != null) 'media_id': mediaId,
       if (messageType != null) 'message_type': messageType,
@@ -293,6 +295,25 @@ class ChatApi {
 
   Future<Map<String, dynamic>> getKeyBundle(String userId) async {
     return _api.get('/v1/users/$userId/key-bundle');
+  }
+
+  Future<List<Map<String, dynamic>>> getKeyBundlesForEncrypt(String userId) async {
+    final res = await _api.get('/v1/users/$userId/key-bundles/encrypt');
+    return (res['bundles'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<void> setConversationE2ee(String conversationId, bool required) async {
+    await _api.post('/v1/conversations/$conversationId/e2ee', {
+      'required': required,
+    });
+  }
+
+  Future<void> ackSafetyNumber(String peerUserId, String fingerprint) async {
+    await _api.post('/v1/safety-numbers/ack', {
+      'peer_user_id': peerUserId,
+      'fingerprint': fingerprint,
+    });
   }
 
   Future<void> blockUser(String userId) async {

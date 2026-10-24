@@ -1,6 +1,6 @@
 # WhatsApp parity slices (2B → 9)
 
-Shipped on Go API `0.4.0` + Flutter client.
+Shipped on Go API `0.5.0` + Flutter client (media bytes, push pipeline, envelopes, ICE, invites, P8/P7 bridge).
 
 | Slice | Backend | App |
 |---|---|---|

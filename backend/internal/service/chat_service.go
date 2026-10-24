@@ -152,6 +152,13 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 	if utf8.RuneCountInString(body) > 4000 {
 		return domain.Message{}, ErrValidation
 	}
+	// ADR 0001: when an E2EE envelope is present, never persist plaintext body.
+	if len(in.Envelope) > 0 {
+		body = ""
+	}
+	if e2ee, _ := s.chat.IsE2EERequired(ctx, in.ConversationID); e2ee && len(in.Envelope) == 0 && in.MediaID == nil && in.MessageType != "system" {
+		return domain.Message{}, ErrValidation
+	}
 	ok, err := s.chat.IsMember(ctx, in.ConversationID, in.SenderID)
 	if err != nil {
 		return domain.Message{}, err

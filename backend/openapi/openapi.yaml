@@ -1,10 +1,10 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.5.0
+  version: 0.6.0
   description: |
-    Relay chat backend. Messaging, media (MinIO), push pipeline, groups invites,
-    polls, calls signaling, E2EE key store, disappearing messages, and P8 export/reports.
+    Relay chat backend. Messaging, media (MinIO), push, groups, polls, calls,
+    Signal-ready E2EE (envelopes, encrypt bundles, backups), P8 export/reports.
 servers:
   - url: http://localhost:8080
 tags:
@@ -644,6 +644,74 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "200": { description: Bundles }
+  /v1/users/{userId}/key-bundles/encrypt:
+    get:
+      tags: [chat]
+      summary: Fetch all device bundles with consumed OTKs for encrypt
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Bundles ready for SessionBuilder }
+  /v1/conversations/{id}/e2ee:
+    post:
+      tags: [chat]
+      summary: Require E2EE envelopes for this conversation
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Updated }
+  /v1/backups:
+    get:
+      tags: [account]
+      summary: List encrypted backup blobs
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Backups }
+    post:
+      tags: [account]
+      summary: Create encrypted backup upload slot
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Backup metadata + upload_url }
+  /v1/backups/latest:
+    get:
+      tags: [account]
+      summary: Latest encrypted backup metadata
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Backup }
+  /v1/backups/{id}/upload:
+    put:
+      tags: [account]
+      summary: Upload opaque backup bytes
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Uploaded }
+  /v1/backups/{id}/download:
+    get:
+      tags: [account]
+      summary: Download opaque backup bytes
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Binary }
   /v1/safety-numbers/ack:
     post:
       tags: [chat]

@@ -447,6 +447,22 @@ func (r *ChatRepo) DisappearingSeconds(ctx context.Context, conversationID strin
 	return secs, err
 }
 
+func (r *ChatRepo) IsE2EERequired(ctx context.Context, conversationID string) (bool, error) {
+	var required bool
+	err := r.db.QueryRow(ctx, `
+		SELECT COALESCE(e2ee_required, false) FROM conversations WHERE id = $1
+	`, conversationID).Scan(&required)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return required, err
+}
+
+func (r *ChatRepo) SetE2EERequired(ctx context.Context, conversationID string, required bool) error {
+	_, err := r.db.Exec(ctx, `UPDATE conversations SET e2ee_required = $2 WHERE id = $1`, conversationID, required)
+	return err
+}
+
 func (r *ChatRepo) IsMuted(ctx context.Context, conversationID, userID string) (bool, error) {
 	var muted bool
 	err := r.db.QueryRow(ctx, `

@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.5.0"
+const APIVersion = "0.6.0"
 
 type Dependencies struct {
 	Config      config.Config
@@ -127,7 +127,14 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/devices/me/prekeys", handleE2EEPrekeys(deps.E2EE))
 					r.Get("/users/{userId}/key-bundle", handleE2EEUserBundle(deps.E2EE))
 					r.Get("/users/{userId}/key-bundles", handleE2EEBundlesList(deps.E2EE))
+					r.Get("/users/{userId}/key-bundles/encrypt", handleE2EEBundlesEncrypt(deps.E2EE))
 					r.Post("/safety-numbers/ack", handleSafetyAck(deps.E2EE))
+					r.Post("/conversations/{id}/e2ee", handleConversationE2EE(deps.E2EE))
+					r.Get("/backups", handleBackupList(deps.E2EE))
+					r.Get("/backups/latest", handleBackupLatest(deps.E2EE))
+					r.Post("/backups", handleBackupCreate(deps.E2EE))
+					r.Put("/backups/{id}/upload", handleBackupUpload(deps.E2EE))
+					r.Get("/backups/{id}/download", handleBackupDownload(deps.E2EE))
 				}
 				if deps.StatusCall != nil {
 					r.Get("/status", handleStatusFeed(deps.StatusCall))

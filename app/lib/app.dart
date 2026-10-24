@@ -40,7 +40,10 @@ class RelayApp extends StatelessWidget {
           create: (_) => AuthController(authService),
         ),
         ChangeNotifierProvider<ChatController>(
-          create: (context) => ChatController(context.read<ChatApi>()),
+          create: (context) => ChatController(
+            context.read<ChatApi>(),
+            getDeviceId: () => authService.deviceId,
+          ),
         ),
       ],
       child: MaterialApp(
