@@ -72,6 +72,11 @@ func (r *UserRepo) UpdateDisplayName(ctx context.Context, userID, name string) e
 	return err
 }
 
+func (r *UserRepo) UpdatePasswordHash(ctx context.Context, userID, hash string) error {
+	_, err := r.db.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, hash)
+	return err
+}
+
 func (r *UserRepo) ScheduleDeletion(ctx context.Context, userID string, graceUntil time.Time) error {
 	now := time.Now().UTC()
 	_, err := r.db.Exec(ctx, `

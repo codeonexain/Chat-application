@@ -15,6 +15,7 @@ class AuthController extends ChangeNotifier {
   AppUser? get user => _auth.currentUser;
   bool get isSignedIn => user != null;
   String? get accessToken => _auth.accessToken;
+  String? get deviceId => _auth.deviceId;
 
   Future<void> bootstrap() async {
     await _auth.bootstrap();
@@ -37,15 +38,112 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> updateProfile({String? name, String? bio}) async {
-    return _run(() => _auth.updateProfile(name: name, bio: bio));
-  }
-
-  Future<void> deleteAccount() async {
+  Future<void> logoutAll() async {
     busy = true;
     notifyListeners();
     try {
-      await _auth.deleteAccount();
+      await _auth.logoutAll();
+    } on ApiException catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> updateProfile({
+    String? name,
+    String? bio,
+    String? avatarUrl,
+  }) async {
+    return _run(
+      () => _auth.updateProfile(name: name, bio: bio, avatarUrl: avatarUrl),
+    );
+  }
+
+  Future<bool> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      await _auth.changePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+      );
+      busy = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      error = e.message;
+      busy = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      error = 'Could not change password.';
+      busy = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> forgotPassword(String email) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      await _auth.forgotPassword(email);
+      busy = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      error = e.message;
+      busy = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      busy = false;
+      notifyListeners();
+      return true; // anti-enumeration: treat as ok
+    }
+  }
+
+  Future<bool> resetPassword({
+    required String token,
+    required String newPassword,
+  }) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      await _auth.resetPassword(token: token, newPassword: newPassword);
+      busy = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      error = e.message;
+      busy = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      error = 'Could not reset password.';
+      busy = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> deleteAccount(String password) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      await _auth.deleteAccount(password);
+    } on ApiException catch (e) {
+      error = e.message;
+      rethrow;
     } finally {
       busy = false;
       notifyListeners();

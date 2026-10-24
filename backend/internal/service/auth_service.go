@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -63,6 +64,8 @@ type AuthService struct {
 	profiles *repository.ProfileRepo
 	privacy  *repository.PrivacyRepo
 	erasure  *repository.ErasureRepo
+	resets   *repository.PasswordResetRepo
+	logger   *slog.Logger
 	cfg      AuthConfig
 }
 
@@ -79,6 +82,12 @@ func NewAuthService(
 		users: users, devices: devices, refresh: refresh,
 		profiles: profiles, privacy: privacy, erasure: erasure, cfg: cfg,
 	}
+}
+
+func (s *AuthService) WithPasswordResets(repo *repository.PasswordResetRepo, logger *slog.Logger) *AuthService {
+	s.resets = repo
+	s.logger = logger
+	return s
 }
 
 func (s *AuthService) SignUp(ctx context.Context, name, email, pass string, dev DeviceInput) (SessionResult, error) {
@@ -212,7 +221,15 @@ func (s *AuthService) LogoutAll(ctx context.Context, userID string) error {
 	return s.devices.RevokeAll(ctx, userID)
 }
 
-func (s *AuthService) DeleteAccount(ctx context.Context, userID string) error {
+func (s *AuthService) DeleteAccount(ctx context.Context, userID, pass string) error {
+	user, err := s.users.ByID(ctx, userID)
+	if err != nil {
+		return ErrUnauthorized
+	}
+	ok, err := password.Verify(pass, user.PasswordHash)
+	if err != nil || !ok {
+		return ErrInvalidCredentials
+	}
 	graceUntil := time.Now().UTC().Add(s.cfg.DeletionGrace)
 	if err := s.users.ScheduleDeletion(ctx, userID, graceUntil); err != nil {
 		return err
@@ -220,6 +237,95 @@ func (s *AuthService) DeleteAccount(ctx context.Context, userID string) error {
 	_ = s.erasure.Schedule(ctx, userID, graceUntil)
 	_ = s.refresh.RevokeUser(ctx, userID)
 	_ = s.devices.RevokeAll(ctx, userID)
+	return nil
+}
+
+func (s *AuthService) ChangePassword(ctx context.Context, userID, currentPass, newPass string) error {
+	if len(newPass) < 8 || len(newPass) > 128 {
+		return ErrValidation
+	}
+	user, err := s.users.ByID(ctx, userID)
+	if err != nil {
+		return ErrUnauthorized
+	}
+	ok, err := password.Verify(currentPass, user.PasswordHash)
+	if err != nil || !ok {
+		return ErrInvalidCredentials
+	}
+	hash, err := password.Hash(newPass)
+	if err != nil {
+		return err
+	}
+	if err := s.users.UpdatePasswordHash(ctx, userID, hash); err != nil {
+		return err
+	}
+	_ = s.refresh.RevokeUser(ctx, userID)
+	if s.resets != nil {
+		_ = s.resets.InvalidateUser(ctx, userID)
+	}
+	return nil
+}
+
+// ForgotPassword always returns nil (anti-enumeration). Logs reset URL when user exists.
+func (s *AuthService) ForgotPassword(ctx context.Context, email string) error {
+	email = strings.TrimSpace(strings.ToLower(email))
+	if !emailRe.MatchString(email) {
+		return nil
+	}
+	if s.resets == nil {
+		return nil
+	}
+	user, err := s.users.ByEmail(ctx, email)
+	if err != nil {
+		return nil
+	}
+	if user.Status != domain.UserActive {
+		return nil
+	}
+	plain, err := token.NewRefreshPlaintext()
+	if err != nil {
+		return nil
+	}
+	_ = s.resets.InvalidateUser(ctx, user.ID)
+	expires := time.Now().UTC().Add(time.Hour)
+	if _, err := s.resets.Create(ctx, user.ID, token.HashRefresh(plain), expires); err != nil {
+		return nil
+	}
+	if s.logger != nil {
+		s.logger.Info("password reset token issued (dev mailer)",
+			"email", email,
+			"reset_token", plain,
+			"expires_at", expires,
+		)
+	}
+	return nil
+}
+
+func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPass string) error {
+	if s.resets == nil {
+		return ErrUnavailable
+	}
+	if len(newPass) < 8 || len(newPass) > 128 || strings.TrimSpace(rawToken) == "" {
+		return ErrValidation
+	}
+	row, err := s.resets.ByHash(ctx, token.HashRefresh(rawToken))
+	if err != nil {
+		return ErrUnauthorized
+	}
+	if row.UsedAt != nil || time.Now().UTC().After(row.ExpiresAt) {
+		return ErrUnauthorized
+	}
+	hash, err := password.Hash(newPass)
+	if err != nil {
+		return err
+	}
+	if err := s.users.UpdatePasswordHash(ctx, row.UserID, hash); err != nil {
+		return err
+	}
+	_ = s.resets.MarkUsed(ctx, row.ID)
+	_ = s.resets.InvalidateUser(ctx, row.UserID)
+	_ = s.refresh.RevokeUser(ctx, row.UserID)
+	_ = s.devices.RevokeAll(ctx, row.UserID)
 	return nil
 }
 

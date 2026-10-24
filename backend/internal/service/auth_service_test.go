@@ -106,7 +106,7 @@ func TestLogoutAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.auth.DeleteAccount(s.ctx, sess2.User.ID); err != nil {
+	if err := s.auth.DeleteAccount(s.ctx, sess2.User.ID, "password123"); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.auth.SignIn(s.ctx, email, "password123", service.DeviceInput{})

@@ -35,7 +35,11 @@ class ApiClient {
   Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body) =>
       _send('PUT', path, body: body);
 
-  Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
+  Future<Map<String, dynamic>> delete(
+    String path, {
+    Map<String, dynamic>? body,
+  }) =>
+      _send('DELETE', path, body: body);
 
   bool _isPresignedExternal(Uri uri) {
     final base = Uri.parse(baseUrl);

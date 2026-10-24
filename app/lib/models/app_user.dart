@@ -5,6 +5,7 @@ class AppUser {
     required this.email,
     this.bio = '',
     this.status = 'active',
+    this.avatarUrl,
   });
 
   final String id;
@@ -12,6 +13,7 @@ class AppUser {
   final String email;
   final String bio;
   final String status;
+  final String? avatarUrl;
 
   String get initials {
     final parts = name.trim().split(RegExp(r'\s+'));
@@ -20,13 +22,14 @@ class AppUser {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
-  AppUser copyWith({String? name, String? bio}) {
+  AppUser copyWith({String? name, String? bio, String? avatarUrl}) {
     return AppUser(
       id: id,
       name: name ?? this.name,
       email: email,
       bio: bio ?? this.bio,
       status: status,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
     );
   }
 
@@ -36,6 +39,7 @@ class AppUser {
         'email': email,
         'bio': bio,
         'status': status,
+        if (avatarUrl != null) 'avatar_url': avatarUrl,
       };
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
@@ -46,5 +50,6 @@ class AppUser {
         email: json['email'] as String? ?? '',
         bio: (json['bio'] as String?) ?? (json['about'] as String?) ?? '',
         status: (json['status'] as String?) ?? 'active',
+        avatarUrl: json['avatar_url'] as String?,
       );
 }

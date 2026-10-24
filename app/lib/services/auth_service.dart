@@ -41,6 +41,7 @@ class AuthService {
       currentUser = currentUser!.copyWith(
         name: profile['display_name'] as String? ?? currentUser!.name,
         bio: profile['about'] as String? ?? currentUser!.bio,
+        avatarUrl: profile['avatar_url'] as String?,
       );
     } on ApiException catch (e) {
       if (e.statusCode == 401 && refreshToken != null) {
@@ -114,15 +115,56 @@ class AuthService {
     await _session.clear();
   }
 
-  Future<AppUser> updateProfile({String? name, String? bio}) async {
+  Future<void> logoutAll() async {
+    await _api.post('/v1/auth/logout-all');
+    accessToken = null;
+    refreshToken = null;
+    deviceId = null;
+    currentUser = null;
+    await _session.clear();
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _api.post('/v1/auth/password/change', {
+      'current_password': currentPassword,
+      'new_password': newPassword,
+    });
+  }
+
+  Future<void> forgotPassword(String email) async {
+    await _api.post('/v1/auth/password/forgot', {
+      'email': email.trim().toLowerCase(),
+    });
+  }
+
+  Future<void> resetPassword({
+    required String token,
+    required String newPassword,
+  }) async {
+    await _api.post('/v1/auth/password/reset', {
+      'token': token.trim(),
+      'new_password': newPassword,
+    });
+  }
+
+  Future<AppUser> updateProfile({
+    String? name,
+    String? bio,
+    String? avatarUrl,
+  }) async {
     try {
       final res = await _api.patch('/v1/me/profile', {
         'display_name': name ?? currentUser?.name ?? '',
         'about': bio ?? currentUser?.bio ?? '',
+        if (avatarUrl != null) 'avatar_url': avatarUrl,
       });
       currentUser = currentUser?.copyWith(
         name: res['display_name'] as String?,
         bio: res['about'] as String?,
+        avatarUrl: res['avatar_url'] as String?,
       );
       if (currentUser != null) {
         await _session.save(
@@ -148,8 +190,27 @@ class AuthService {
     return (res['devices'] as List<dynamic>?) ?? [];
   }
 
-  Future<void> deleteAccount() async {
-    await _api.delete('/v1/account');
+  Future<void> revokeDevice(String id) async {
+    await _api.delete('/v1/devices/$id');
+  }
+
+  Future<List<dynamic>> listBlocks() async {
+    final res = await _api.get('/v1/blocks');
+    return (res['blocks'] as List<dynamic>?) ?? [];
+  }
+
+  Future<void> blockUser(String userId) async {
+    await _api.post('/v1/blocks', {'user_id': userId});
+  }
+
+  Future<void> unblockUser(String userId) async {
+    await _api.delete('/v1/blocks/$userId');
+  }
+
+  Future<Uint8List> exportAccount() => _api.getBytes('/v1/account/export');
+
+  Future<void> deleteAccount(String password) async {
+    await _api.delete('/v1/account', body: {'password': password});
     await signOut();
   }
 

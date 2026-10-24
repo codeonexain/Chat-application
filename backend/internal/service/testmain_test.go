@@ -71,7 +71,7 @@ func newStack(t *testing.T) *testStack {
 	auth := service.NewAuthService(users, devices, refresh, profiles, privacy, erasure, service.AuthConfig{
 		JWTSecret: "test-secret-at-least-32-characters-long", AccessTTL: 15 * time.Minute,
 		RefreshTTL: 24 * time.Hour, DeletionGrace: 72 * time.Hour,
-	})
+	}).WithPasswordResets(repository.NewPasswordResetRepo(pool), nil)
 	return &testStack{
 		ctx:     ctx,
 		pool:    pool,

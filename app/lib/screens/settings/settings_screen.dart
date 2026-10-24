@@ -1,82 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../state/auth_controller.dart';
 import '../../widgets/atmosphere_background.dart';
+import '../../widgets/avatar_chip.dart';
 import '../auth/auth_screen.dart';
+import '../chat/starred_screen.dart';
+import 'about_screen.dart';
+import 'account_screen.dart';
+import 'blocked_screen.dart';
+import 'data_screen.dart';
+import 'devices_screen.dart';
+import 'notifications_screen.dart';
+import 'privacy_screen.dart';
 
-class SettingsScreen extends StatefulWidget {
+/// WhatsApp-shaped settings hub (email identity; no phone).
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
-
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
-
-class _SettingsScreenState extends State<SettingsScreen> {
-  Map<String, dynamic>? _privacy;
-  List<dynamic> _devices = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final auth = context.read<AuthController>().service;
-    try {
-      final privacy = await auth.getPrivacy();
-      final devices = await auth.listDevices();
-      if (!mounted) return;
-      setState(() {
-        _privacy = privacy;
-        _devices = devices;
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _signOut() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text('You can sign back in anytime.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Stay'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await context.read<AuthController>().signOut();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const AuthScreen()),
-      (_) => false,
-    );
-  }
-
-  Future<void> _toggleReceipts(bool value) async {
-    final auth = context.read<AuthController>().service;
-    final next = {...?_privacy, 'read_receipts_enabled': value};
-    final updated = await auth.updatePrivacy(next);
-    setState(() => _privacy = updated);
-  }
-
-  Future<void> _toggleQuietHours(bool value) async {
-    final auth = context.read<AuthController>().service;
-    final next = {...?_privacy, 'quiet_hours_enabled': value};
-    final updated = await auth.updatePrivacy(next);
-    setState(() => _privacy = updated);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,71 +41,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               _Panel(
                 children: [
                   ListTile(
-                    leading: const Icon(Icons.cloud_outlined),
-                    title: const Text('API'),
-                    subtitle: Text(AppConfig.apiBase),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.person_outline),
-                    title: const Text('Signed in as'),
-                    subtitle: Text(user?.email ?? '—'),
+                    leading: AvatarChip(
+                      label: user?.initials ?? '?',
+                      hue: 18,
+                      size: 48,
+                    ),
+                    title: Text(user?.name ?? 'Account'),
+                    subtitle: Text(user?.email ?? ''),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _push(context, const AccountScreen()),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              Text('Privacy', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
               _Panel(
                 children: [
-                  SwitchListTile(
-                    title: const Text('Read receipts'),
-                    value: _privacy?['read_receipts_enabled'] as bool? ?? true,
-                    onChanged: _privacy == null ? null : _toggleReceipts,
-                  ),
+                  _nav(context, Icons.lock_outline, 'Privacy', const PrivacyScreen()),
                   const Divider(height: 1),
-                  SwitchListTile(
-                    title: const Text('Quiet hours'),
-                    subtitle: const Text('Silence push notifications overnight (22:00–08:00 UTC default)'),
-                    value: _privacy?['quiet_hours_enabled'] as bool? ?? false,
-                    onChanged: _privacy == null ? null : _toggleQuietHours,
-                  ),
+                  _nav(context, Icons.notifications_outlined, 'Notifications',
+                      const NotificationsScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.devices_outlined, 'Linked devices',
+                      const DevicesScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.block, 'Blocked contacts',
+                      const BlockedScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.star_outline, 'Starred messages',
+                      const StarredScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.storage_outlined, 'Storage and data',
+                      const DataScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.info_outline, 'About', const AboutScreen()),
                 ],
-              ),
-              const SizedBox(height: 16),
-              Text('Devices', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              _Panel(
-                children: _devices.isEmpty
-                    ? const [ListTile(title: Text('Loading devices…'))]
-                    : _devices.map((d) {
-                        final m = d as Map<String, dynamic>;
-                        return ListTile(
-                          leading: const Icon(Icons.devices_outlined),
-                          title: Text(m['device_name'] as String? ?? 'Device'),
-                          subtitle: Text(
-                            '${m['platform'] ?? ''} · ${m['status'] ?? ''}',
-                          ),
-                        );
-                      }).toList(),
               ),
               const SizedBox(height: 20),
               FilledButton.tonal(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(54),
-                  backgroundColor: AppColors.surface,
-                  foregroundColor: AppColors.danger,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: AppColors.line),
-                  ),
-                ),
-                onPressed: _signOut,
+                style: _dangerStyle(),
+                onPressed: () => _signOut(context, all: false),
                 child: const Text('Sign out'),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () => _signOut(context, all: true),
+                child: const Text(
+                  'Sign out all devices',
+                  style: TextStyle(color: AppColors.danger),
+                ),
               ),
             ],
           ),
@@ -172,10 +100,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+
+  Widget _nav(BuildContext context, IconData icon, String title, Widget page) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _push(context, page),
+    );
+  }
+
+  void _push(BuildContext context, Widget page) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  }
+
+  ButtonStyle _dangerStyle() => FilledButton.styleFrom(
+        minimumSize: const Size.fromHeight(54),
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.danger,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: AppColors.line),
+        ),
+      );
+
+  Future<void> _signOut(BuildContext context, {required bool all}) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(all ? 'Sign out everywhere?' : 'Sign out?'),
+        content: Text(
+          all
+              ? 'This ends sessions on all linked devices.'
+              : 'You can sign back in anytime.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Stay'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(all ? 'Sign out all' : 'Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final auth = context.read<AuthController>();
+    if (all) {
+      await auth.logoutAll();
+    } else {
+      await auth.signOut();
+    }
+    if (!context.mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const AuthScreen()),
+      (_) => false,
+    );
+  }
 }
 
-class _Panel extends StatelessWidget {
-  const _Panel({required this.children});
+class SettingsPanel extends StatelessWidget {
+  const SettingsPanel({super.key, required this.children});
   final List<Widget> children;
 
   @override
@@ -189,4 +176,12 @@ class _Panel extends StatelessWidget {
       child: Column(children: children),
     );
   }
+}
+
+class _Panel extends StatelessWidget {
+  const _Panel({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SettingsPanel(children: children);
 }

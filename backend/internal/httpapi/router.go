@@ -62,11 +62,14 @@ func NewRouter(deps Dependencies) http.Handler {
 			r.Post("/auth/signup", handleSignUp(deps.Auth))
 			r.Post("/auth/signin", handleSignIn(deps.Auth))
 			r.Post("/auth/token/refresh", handleRefresh(deps.Auth))
+			r.Post("/auth/password/forgot", handleForgotPassword(deps.Auth))
+			r.Post("/auth/password/reset", handleResetPassword(deps.Auth))
 
 			r.Group(func(r chi.Router) {
 				r.Use(RequireAuth(deps.Auth))
 				r.Post("/auth/logout", handleLogout(deps.Auth))
 				r.Post("/auth/logout-all", handleLogoutAll(deps.Auth))
+				r.Post("/auth/password/change", handleChangePassword(deps.Auth))
 				r.Delete("/account", handleDeleteAccount(deps.Auth))
 
 				r.Get("/me/profile", handleGetProfile(deps.Account))

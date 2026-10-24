@@ -142,7 +142,7 @@ func main() {
 		AccessTTL:     cfg.AccessTokenTTL,
 		RefreshTTL:    cfg.RefreshTokenTTL,
 		DeletionGrace: cfg.AccountDeletionGrace,
-	})
+	}).WithPasswordResets(repository.NewPasswordResetRepo(db), logger)
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
 	pollRepo := repository.NewPollRepo(db)
 	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence).

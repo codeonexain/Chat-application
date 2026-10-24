@@ -1,10 +1,11 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
-    push (FCM/APNs, quiet hours, retry/DLQ), Signal E2EE, P8 export/reports.
+    push, settings/auth (password change/reset, privacy, devices, blocks; no phone OTP),
+    Signal E2EE, account export.
 servers:
   - url: http://localhost:8080
 tags:
@@ -146,6 +147,56 @@ paths:
                 $ref: "#/components/schemas/SessionResult"
         "401":
           $ref: "#/components/responses/Error"
+  /v1/auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Request password reset (always 200; anti-enumeration)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200": { description: Accepted }
+  /v1/auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Reset password with emailed/dev token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200": { description: Password updated }
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/auth/password/change:
+    post:
+      tags: [auth]
+      summary: Change password while authenticated
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200": { description: Password changed; refresh tokens revoked }
   /v1/auth/logout:
     post:
       tags: [auth]
@@ -173,10 +224,19 @@ paths:
   /v1/account:
     delete:
       tags: [account]
-      summary: Schedule account deletion (grace period)
+      summary: Schedule account deletion (grace period; password required)
       operationId: deleteAccount
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
       responses:
         "202":
           description: Pending deletion

@@ -9,6 +9,7 @@ import '../../widgets/atmosphere_background.dart';
 import '../../widgets/brand_mark.dart';
 import '../../widgets/relay_text_field.dart';
 import '../home/main_shell.dart';
+import 'forgot_password_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -191,11 +192,22 @@ class _AuthScreenState extends State<AuthScreen>
         RelayTextField(
           controller: _loginPassword,
           label: 'Password',
-          hint: '••••••••',
+          hint: 'At least 8 characters',
           obscure: _loginObscure,
           textInputAction: TextInputAction.done,
           prefixIcon: Icons.lock_outline,
           onToggleObscure: () => setState(() => _loginObscure = !_loginObscure),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+              );
+            },
+            child: const Text('Forgot password?'),
+          ),
         ),
       ],
     );
