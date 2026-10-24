@@ -222,6 +222,28 @@ func handleGroupMember(chat *service.ChatService, add bool) http.HandlerFunc {
 	}
 }
 
+func handleLinkPreview(lp *service.LinkPreviewService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if lp == nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrUnavailable))
+			return
+		}
+		var req struct {
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		p, err := lp.Fetch(r.Context(), req.URL)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+	}
+}
+
 func handleMediaCreate(media *service.MediaService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -398,6 +420,17 @@ func handleStatusView(sc *service.StatusCallService) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleListCalls(sc *service.StatusCallService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		list, err := sc.ListCalls(r.Context(), UserID(r.Context()))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"calls": list})
 	}
 }
 

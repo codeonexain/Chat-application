@@ -110,3 +110,32 @@ func (r *StatusCallRepo) SetDisappearing(ctx context.Context, conversationID str
 	_, err := r.db.Exec(ctx, `UPDATE conversations SET disappearing_seconds = $2 WHERE id = $1`, conversationID, seconds)
 	return err
 }
+
+func (r *StatusCallRepo) ListCallsForUser(ctx context.Context, userID string, limit int) ([]domain.CallSession, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT id, conversation_id, caller_id, callee_id, kind, status, sdp_offer, sdp_answer, created_at, ended_at
+		FROM call_sessions
+		WHERE caller_id = $1 OR callee_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2
+	`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.CallSession, 0)
+	for rows.Next() {
+		var c domain.CallSession
+		if err := rows.Scan(
+			&c.ID, &c.ConversationID, &c.CallerID, &c.CalleeID, &c.Kind, &c.Status,
+			&c.SDPOffer, &c.SDPAnswer, &c.CreatedAt, &c.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

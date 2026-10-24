@@ -45,13 +45,16 @@ class ChatController extends ChangeNotifier {
   String? Function()? _getDeviceId;
 
   List<Conversation> conversations = [];
+  List<Conversation> archivedConversations = [];
   List<ChatMessage> activeMessages = [];
   List<ChatMessage> starredMessages = [];
+  List<CallLogEntry> callLog = [];
   String? activeConversationId;
   String? myUserId;
   bool busy = false;
   String? error;
   String? typingUserId;
+  final Map<String, String> typingByConversation = {};
   String? peerPresenceLabel;
   ChatMessage? replyTo;
   IncomingCall? incomingCall;
@@ -95,9 +98,18 @@ class ChatController extends ChangeNotifier {
           refreshActive(myUserId ?? '');
         }
       case 'typing':
-        if (payload['conversation_id'] == activeConversationId) {
-          final active = payload['active'] as bool? ?? true;
-          typingUserId = active ? payload['user_id'] as String? : null;
+        final convId = payload['conversation_id'] as String?;
+        final active = payload['active'] as bool? ?? true;
+        final uid = payload['user_id'] as String?;
+        if (convId != null) {
+          if (active && uid != null && uid != myUserId) {
+            typingByConversation[convId] = uid;
+          } else {
+            typingByConversation.remove(convId);
+          }
+        }
+        if (convId == activeConversationId) {
+          typingUserId = active ? uid : null;
         }
       case 'presence':
         if (payload['user_id'] != null) {
@@ -160,6 +172,9 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<ChatMessage> _maybeDecrypt(ChatMessage msg) async {
+    if (msg.deletedForEveryone) {
+      return msg.copyWith(body: 'This message was deleted', localMediaPath: null);
+    }
     if (msg.envelopeB64 == null) {
       if (msg.mediaId != null &&
           msg.localMediaPath == null &&
@@ -274,13 +289,137 @@ class ChatController extends ChangeNotifier {
 
   Future<void> loadForUser() async {
     try {
-      conversations = await _api.listConversations();
+      final results = await Future.wait([
+        _api.listConversations(),
+        _api.listConversations(archived: true),
+      ]);
+      conversations = results[0];
+      archivedConversations = results[1];
       error = null;
     } on ApiException catch (e) {
       error = e.message;
       conversations = [];
+      archivedConversations = [];
     }
     notifyListeners();
+  }
+
+  Future<void> loadCalls() async {
+    try {
+      callLog = await _api.listCalls();
+      error = null;
+    } on ApiException catch (e) {
+      error = e.message;
+      callLog = [];
+    }
+    notifyListeners();
+  }
+
+  Future<List<MessageSearchHit>> searchMessages(String query) async {
+    try {
+      return await _api.searchMessages(query);
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+      return [];
+    }
+  }
+
+  bool isTyping(String conversationId) =>
+      typingByConversation.containsKey(conversationId);
+
+  Future<void> patchConversation(
+    String id, {
+    bool? archived,
+    bool? pinned,
+    int? mutedMinutes,
+    bool unmute = false,
+    bool clear = false,
+  }) async {
+    try {
+      await _api.patchConversation(
+        id,
+        archived: archived,
+        pinned: pinned,
+        mutedMinutes: mutedMinutes,
+        unmute: unmute,
+        clear: clear,
+      );
+      await loadForUser();
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> markConversationRead(String conversationId) async {
+    final match = conversations.where((c) => c.id == conversationId);
+    final seq = match.isEmpty ? 0 : match.first.lastSeq;
+    if (seq <= 0) return;
+    try {
+      await _api.markRead(conversationId, seq);
+      await loadForUser();
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> markConversationUnread(String conversationId) async {
+    try {
+      await _api.markUnread(conversationId);
+      await loadForUser();
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> leaveConversation(String conversationId) async {
+    final uid = myUserId;
+    if (uid == null) return;
+    try {
+      await _api.removeMember(conversationId, uid);
+      await loadForUser();
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> bulkPatch(
+    Iterable<String> ids, {
+    bool? archived,
+    bool? pinned,
+    int? mutedMinutes,
+    bool unmute = false,
+    bool clear = false,
+    bool markRead = false,
+    bool markUnread = false,
+    bool leave = false,
+  }) async {
+    for (final id in ids) {
+      if (leave) {
+        await leaveConversation(id);
+        continue;
+      }
+      if (markRead) {
+        await markConversationRead(id);
+        continue;
+      }
+      if (markUnread) {
+        await markConversationUnread(id);
+        continue;
+      }
+      await patchConversation(
+        id,
+        archived: archived,
+        pinned: pinned,
+        mutedMinutes: mutedMinutes,
+        unmute: unmute,
+        clear: clear,
+      );
+    }
   }
 
   Future<void> openConversation(String conversationId, String userId) async {
@@ -301,7 +440,7 @@ class ChatController extends ChangeNotifier {
         });
       }
       await _reloadActive();
-      conversations = await _api.listConversations();
+      await loadForUser();
       final conv = conversations.where((c) => c.id == conversationId);
       if (conv.isNotEmpty && conv.first.peerUserId.isNotEmpty) {
         try {
@@ -430,6 +569,18 @@ class ChatController extends ChangeNotifier {
           }
         }
       }
+      String? linkPreviewId;
+      LinkPreview? linkPreview;
+      if (envelopeB64 == null && sendBody.isNotEmpty) {
+        final urlMatch = RegExp(r'https?://\S+').firstMatch(sendBody);
+        if (urlMatch != null) {
+          try {
+            final prev = await _api.fetchLinkPreview(urlMatch.group(0)!);
+            linkPreviewId = prev['id'] as String?;
+            linkPreview = LinkPreview.fromJson(prev);
+          } catch (_) {}
+        }
+      }
       final msg = await _api.send(
         conversationId: conversationId,
         body: sendBody,
@@ -437,11 +588,13 @@ class ChatController extends ChangeNotifier {
         replyToId: replyId,
         envelopeB64: envelopeB64,
         mentionedUserIds: mentionedUserIds,
+        linkPreviewId: linkPreviewId,
       );
       await _e2ee.rememberPlaintext(msg.id, body);
       final local = msg.copyWith(
         body: body,
         mentionedUserIds: mentionedUserIds,
+        linkPreview: linkPreview,
       );
       if (!activeMessages.any((m) => m.id == local.id)) {
         activeMessages = [...activeMessages, local];
@@ -593,11 +746,11 @@ class ChatController extends ChangeNotifier {
         clear: clear,
       );
       if (clear) await _reloadActive();
-      conversations = await _api.listConversations();
+      await loadForUser();
     } on ApiException catch (e) {
       error = e.message;
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   Future<Conversation?> startWithEmail(String myUserId, String email) async {
@@ -671,6 +824,11 @@ class ChatController extends ChangeNotifier {
           : caption;
       var uploadType = contentType;
       var bytes = await file.readAsBytes();
+      const maxVoice = 16 * 1024 * 1024;
+      if (voice && bytes.length > maxVoice) {
+        error = 'Voice note exceeds 16 MiB';
+        return;
+      }
       String? mediaKey;
       String? mediaNonce;
       if (e2eeEnabled && _e2ee.ready) {
@@ -690,14 +848,30 @@ class ChatController extends ChangeNotifier {
 
       String? envelopeB64;
       var sendBody = label;
+      Conversation? conv;
+      for (final c in conversations) {
+        if (c.id == conversationId) {
+          conv = c;
+          break;
+        }
+      }
       final peer = _peerUserIdForActive();
-      if (e2eeEnabled && _e2ee.ready && peer != null) {
+      final requireE2ee = conv?.e2eeRequired == true || e2eeEnabled;
+      if (requireE2ee && _e2ee.ready) {
         try {
-          final env = await _e2ee.encryptForUser(
-            peer,
-            label,
-          );
-          // Re-pack with media key material.
+          late final List<int> env;
+          if (conv?.type == 'group') {
+            final members = await _api.listMemberIds(conversationId);
+            env = await _e2ee.encryptForGroup(
+              conversationId: conversationId,
+              memberIds: members,
+              plaintext: label,
+            );
+          } else if (peer != null) {
+            env = await _e2ee.encryptForUser(peer, label);
+          } else {
+            throw StateError('no peer for media e2ee');
+          }
           final map = jsonDecode(utf8.decode(env)) as Map<String, dynamic>;
           if (mediaKey != null) {
             map['media'] = {
@@ -706,8 +880,7 @@ class ChatController extends ChangeNotifier {
               'content_type': contentType,
             };
           }
-          envelopeB64 =
-              base64Encode(utf8.encode(jsonEncode(map)));
+          envelopeB64 = base64Encode(utf8.encode(jsonEncode(map)));
           sendBody = '';
         } catch (e) {
           debugPrint('media e2ee envelope failed: $e');

@@ -6,7 +6,7 @@ import '../../state/chat_controller.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../../widgets/brand_mark.dart';
 import '../auth/auth_screen.dart';
-import '../home/home_screen.dart';
+import '../home/main_shell.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -50,7 +50,7 @@ class _SplashScreenState extends State<SplashScreen>
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
-          pageBuilder: (_, __, ___) => const HomeScreen(),
+          pageBuilder: (_, __, ___) => const MainShell(),
           transitionsBuilder: (_, animation, __, child) =>
               FadeTransition(opacity: animation, child: child),
         ),

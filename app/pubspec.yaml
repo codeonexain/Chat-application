@@ -25,6 +25,8 @@ dependencies:
   libsignal_protocol_dart: ^0.8.2
   path_provider: ^2.1.5
   pointycastle: ^4.0.0
+  record: ^6.2.1
+  just_audio: ^0.10.6
 
 dev_dependencies:
   flutter_test:

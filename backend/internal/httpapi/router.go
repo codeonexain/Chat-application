@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.7.0"
+const APIVersion = "0.8.0"
 
 type Dependencies struct {
 	Config      config.Config
@@ -24,14 +24,15 @@ type Dependencies struct {
 	Auth        *service.AuthService
 	Account     *service.AccountService
 	Chat        *service.ChatService
-	Media       *service.MediaService
-	Push        *service.PushService
-	E2EE        *service.E2EEService
-	StatusCall  *service.StatusCallService
-	Safety      *service.SafetyService
-	Hub         *realtime.Hub
-	Presence    *realtime.PresenceStore
-	Tickets     *wsticket.Store
+	Media        *service.MediaService
+	LinkPreview  *service.LinkPreviewService
+	Push         *service.PushService
+	E2EE         *service.E2EEService
+	StatusCall   *service.StatusCallService
+	Safety       *service.SafetyService
+	Hub          *realtime.Hub
+	Presence     *realtime.PresenceStore
+	Tickets      *wsticket.Store
 }
 
 func NewRouter(deps Dependencies) http.Handler {
@@ -102,6 +103,7 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/conversations/{id}/polls", handleCreatePoll(deps.Chat))
 					r.Get("/conversations/{id}/members", handleListMembers(deps.Chat))
 					r.Post("/conversations/{id}/read", handleRead(deps.Chat))
+					r.Post("/conversations/{id}/unread", handleMarkUnread(deps.Chat))
 					r.Post("/joins", handleInviteJoin(deps.Chat))
 					r.Post("/messages/{messageId}/vote", handleVotePoll(deps.Chat))
 					r.Patch("/messages/{messageId}", handleEditMessage(deps.Chat))
@@ -111,6 +113,7 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/messages/{messageId}/star", handleStar(deps.Chat))
 					r.Post("/messages/forward", handleForward(deps.Chat))
 					r.Get("/messages/starred", handleListStarred(deps.Chat))
+					r.Get("/search/messages", handleSearchMessages(deps.Chat))
 					r.Get("/users/{userId}/presence", handlePresence(deps.Chat))
 					r.Post("/sync", handleSync(deps.Chat))
 					if deps.Tickets != nil {
@@ -123,6 +126,9 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/media/{id}/complete", handleMediaComplete(deps.Media))
 					r.Get("/media/{id}", handleMediaGet(deps.Media))
 					r.Get("/media/{id}/download", handleMediaDownload(deps.Media))
+				}
+				if deps.LinkPreview != nil {
+					r.Post("/link-previews", handleLinkPreview(deps.LinkPreview))
 				}
 				if deps.Push != nil {
 					r.Post("/push/tokens", handlePushRegister(deps.Push))
@@ -145,6 +151,7 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Get("/status", handleStatusFeed(deps.StatusCall))
 					r.Post("/status", handleStatusPost(deps.StatusCall))
 					r.Post("/status/{id}/view", handleStatusView(deps.StatusCall))
+					r.Get("/calls", handleListCalls(deps.StatusCall))
 					r.Post("/calls", handleCallStart(deps.StatusCall))
 					r.Post("/calls/{id}", handleCallUpdate(deps.StatusCall))
 					r.Post("/calls/{id}/ice", handleCallICE(deps.StatusCall))

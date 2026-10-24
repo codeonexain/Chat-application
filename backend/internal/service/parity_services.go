@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -31,7 +34,14 @@ func NewMediaService(media *repository.MediaRepo, chat *ChatService, store objec
 }
 
 func (s *MediaService) CreateUpload(ctx context.Context, userID, contentType string) (domain.MediaObject, error) {
-	if contentType == "" {
+	if contentType == "" || !allowedMediaContentType(contentType) {
+		return domain.MediaObject{}, ErrValidation
+	}
+	used, err := s.media.MediaBytesUsed(ctx, userID)
+	if err != nil {
+		return domain.MediaObject{}, err
+	}
+	if used >= MaxUserMediaBytes {
 		return domain.MediaObject{}, ErrValidation
 	}
 	id := uuid.NewString()
@@ -40,8 +50,7 @@ func (s *MediaService) CreateUpload(ctx context.Context, userID, contentType str
 	if err := s.media.Create(ctx, m); err != nil {
 		return domain.MediaObject{}, err
 	}
-	m.UploadURL = fmt.Sprintf("%s/v1/media/%s/upload", s.base, id)
-	return m, nil
+	return s.decorate(ctx, m.ID)
 }
 
 func (s *MediaService) Upload(ctx context.Context, userID, mediaID string, r io.Reader, declaredSize int64) (domain.MediaObject, error) {
@@ -58,26 +67,29 @@ func (s *MediaService) Upload(ctx context.Context, userID, mediaID string, r io.
 	if s.store == nil {
 		return domain.MediaObject{}, ErrUnavailable
 	}
+	max := maxBytesForContentType(m.ContentType)
 	size := declaredSize
 	if size < 0 {
 		size = -1
 	}
-	if size > objectstore.MaxObjectBytes {
+	if size > max {
 		return domain.MediaObject{}, ErrValidation
 	}
-	limited := io.LimitReader(r, objectstore.MaxObjectBytes+1)
-	if err := s.store.Put(ctx, m.StorageKey, m.ContentType, limited, size); err != nil {
+	limited := io.LimitReader(r, max+1)
+	hasher := sha256.New()
+	tee := io.TeeReader(limited, hasher)
+	if err := s.store.Put(ctx, m.StorageKey, m.ContentType, tee, size); err != nil {
 		return domain.MediaObject{}, err
 	}
 	headSize, _, err := s.store.Head(ctx, m.StorageKey)
 	if err != nil {
 		return domain.MediaObject{}, err
 	}
-	if headSize > objectstore.MaxObjectBytes {
+	if headSize > max {
 		_ = s.store.Delete(ctx, m.StorageKey)
 		return domain.MediaObject{}, ErrValidation
 	}
-	if err := s.media.MarkUploaded(ctx, mediaID, userID, headSize); err != nil {
+	if err := s.finishUpload(ctx, m, userID, headSize, hex.EncodeToString(hasher.Sum(nil))); err != nil {
 		return domain.MediaObject{}, err
 	}
 	return s.decorate(ctx, mediaID)
@@ -91,31 +103,94 @@ func (s *MediaService) Complete(ctx context.Context, userID, mediaID string, byt
 	if m.OwnerUserID != userID {
 		return domain.MediaObject{}, ErrForbidden
 	}
-	if s.store != nil {
-		size, _, err := s.store.Head(ctx, m.StorageKey)
-		if err != nil {
-			return domain.MediaObject{}, ErrValidation
-		}
-		if byteSize > 0 && size != byteSize {
-			return domain.MediaObject{}, ErrValidation
-		}
-		byteSize = size
+	if s.store == nil {
+		return domain.MediaObject{}, ErrUnavailable
 	}
-	if err := s.media.MarkUploaded(ctx, mediaID, userID, byteSize); err != nil {
-		if err == repository.ErrNotFound {
-			// already uploaded — treat as idempotent success when sizes match
-			cur, err2 := s.media.ByID(ctx, mediaID)
-			if err2 != nil {
-				return domain.MediaObject{}, ErrNotFound
-			}
-			if cur.Status == "uploaded" || cur.Status == "attached" {
-				return s.decorate(ctx, mediaID)
-			}
-			return domain.MediaObject{}, ErrNotFound
-		}
+	size, _, err := s.store.Head(ctx, m.StorageKey)
+	if err != nil {
+		return domain.MediaObject{}, ErrValidation
+	}
+	if byteSize > 0 && size != byteSize {
+		return domain.MediaObject{}, ErrValidation
+	}
+	max := maxBytesForContentType(m.ContentType)
+	if size > max {
+		_ = s.store.Delete(ctx, m.StorageKey)
+		return domain.MediaObject{}, ErrValidation
+	}
+	sha, sniffed, err := s.hashAndSniff(ctx, m.StorageKey)
+	if err != nil {
+		return domain.MediaObject{}, ErrValidation
+	}
+	if sniffed != "" && !contentTypeCompatible(m.ContentType, sniffed) {
+		_ = s.store.Delete(ctx, m.StorageKey)
+		return domain.MediaObject{}, ErrValidation
+	}
+	if err := s.finishUpload(ctx, m, userID, size, sha); err != nil {
 		return domain.MediaObject{}, err
 	}
 	return s.decorate(ctx, mediaID)
+}
+
+func (s *MediaService) finishUpload(ctx context.Context, m domain.MediaObject, userID string, size int64, sha string) error {
+	used, err := s.media.MediaBytesUsed(ctx, userID)
+	if err != nil {
+		return err
+	}
+	prev := m.ByteSize
+	delta := size - prev
+	if m.Status == "pending" {
+		delta = size
+	}
+	if used+delta > MaxUserMediaBytes {
+		_ = s.store.Delete(ctx, m.StorageKey)
+		return ErrValidation
+	}
+	// Dedupe: if same owner already has this hash, reuse storage key.
+	if sha != "" {
+		if existing, err := s.media.FindByOwnerSHA(ctx, userID, sha); err == nil && existing.ID != m.ID {
+			_ = s.store.Delete(ctx, m.StorageKey)
+			_ = s.media.ReuseStorageKey(ctx, m.ID, existing.StorageKey, size, sha)
+			_ = s.media.MarkUploadedWithHash(ctx, m.ID, userID, size, sha)
+			// Reused blob — do not double-count quota for shared storage.
+			return nil
+		}
+	}
+	if err := s.media.MarkUploadedWithHash(ctx, m.ID, userID, size, sha); err != nil {
+		if err == repository.ErrNotFound {
+			cur, err2 := s.media.ByID(ctx, m.ID)
+			if err2 != nil {
+				return ErrNotFound
+			}
+			if cur.Status == "uploaded" || cur.Status == "attached" {
+				return nil
+			}
+			return ErrNotFound
+		}
+		return err
+	}
+	if delta != 0 {
+		_ = s.media.AddMediaBytesUsed(ctx, userID, delta)
+	}
+	return nil
+}
+
+func (s *MediaService) hashAndSniff(ctx context.Context, key string) (sha string, sniffed string, err error) {
+	rc, _, _, err := s.store.Get(ctx, key)
+	if err != nil {
+		return "", "", err
+	}
+	defer rc.Close()
+	h := sha256.New()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(rc, head)
+	head = head[:n]
+	sniffed = sniffContentType(head)
+	_, _ = h.Write(head)
+	if _, err := io.Copy(h, rc); err != nil {
+		return "", "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), sniffed, nil
 }
 
 func (s *MediaService) Get(ctx context.Context, userID, mediaID string) (domain.MediaObject, error) {
@@ -146,8 +221,19 @@ func (s *MediaService) Open(ctx context.Context, userID, mediaID string) (io.Rea
 		m.ContentType = ct
 	}
 	m.ByteSize = size
-	m.DownloadURL = fmt.Sprintf("%s/v1/media/%s/download", s.base, mediaID)
+	m.DownloadURL = s.downloadURL(ctx, m)
 	return rc, m, nil
+}
+
+func (s *MediaService) OrphanIfUnreferenced(ctx context.Context, mediaID string) error {
+	n, err := s.media.RefCount(ctx, mediaID)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	return s.media.MarkOrphaned(ctx, mediaID)
 }
 
 func (s *MediaService) GC(ctx context.Context) (int, error) {
@@ -163,10 +249,15 @@ func (s *MediaService) GC(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	marked, err := s.media.ListOrphaned(ctx, 100)
+	if err != nil {
+		return 0, err
+	}
 	n := 0
-	for _, m := range append(pending, orphans...) {
+	for _, m := range append(append(pending, orphans...), marked...) {
 		_ = s.store.Delete(ctx, m.StorageKey)
 		_ = s.media.MarkDeleted(ctx, m.ID)
+		_ = s.media.AddMediaBytesUsed(ctx, m.OwnerUserID, -m.ByteSize)
 		n++
 	}
 	return n, nil
@@ -177,9 +268,36 @@ func (s *MediaService) decorate(ctx context.Context, mediaID string) (domain.Med
 	if err != nil {
 		return domain.MediaObject{}, ErrNotFound
 	}
-	m.UploadURL = fmt.Sprintf("%s/v1/media/%s/upload", s.base, mediaID)
-	m.DownloadURL = fmt.Sprintf("%s/v1/media/%s/download", s.base, mediaID)
+	m.UploadURL = s.uploadURL(ctx, m)
+	m.DownloadURL = s.downloadURL(ctx, m)
 	return m, nil
+}
+
+func (s *MediaService) uploadURL(ctx context.Context, m domain.MediaObject) string {
+	fallback := fmt.Sprintf("%s/v1/media/%s/upload", s.base, m.ID)
+	if s.store == nil || m.Status != "pending" {
+		return fallback
+	}
+	u, err := s.store.PresignPut(ctx, m.StorageKey, m.ContentType, objectstore.PresignTTL)
+	if err != nil {
+		if !errors.Is(err, objectstore.ErrNotSupported) && s.logger != nil {
+			s.logger.Debug("presign put fallback", "err", err)
+		}
+		return fallback
+	}
+	return u
+}
+
+func (s *MediaService) downloadURL(ctx context.Context, m domain.MediaObject) string {
+	fallback := fmt.Sprintf("%s/v1/media/%s/download", s.base, m.ID)
+	if s.store == nil || (m.Status != "uploaded" && m.Status != "attached") {
+		return fallback
+	}
+	u, err := s.store.PresignGet(ctx, m.StorageKey, objectstore.PresignTTL)
+	if err != nil {
+		return fallback
+	}
+	return u
 }
 
 // ValidateForSend ensures media is owned by sender and uploaded before attach.
@@ -192,6 +310,12 @@ func (s *MediaService) ValidateForSend(ctx context.Context, userID, mediaID stri
 		return ErrForbidden
 	}
 	if m.Status != "uploaded" && m.Status != "attached" {
+		return ErrValidation
+	}
+	if isAudioContentType(m.ContentType) && m.ByteSize > objectstore.MaxVoiceBytes {
+		return ErrValidation
+	}
+	if m.ByteSize > objectstore.MaxObjectBytes {
 		return ErrValidation
 	}
 	return nil
@@ -472,6 +596,10 @@ func (s *StatusCallService) Feed(ctx context.Context, userID string) ([]domain.S
 
 func (s *StatusCallService) View(ctx context.Context, userID, statusID string) error {
 	return s.repo.ViewStatus(ctx, statusID, userID)
+}
+
+func (s *StatusCallService) ListCalls(ctx context.Context, userID string) ([]domain.CallSession, error) {
+	return s.repo.ListCallsForUser(ctx, userID, 50)
 }
 
 type CallStartResult struct {

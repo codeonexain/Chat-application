@@ -37,15 +37,24 @@ class ApiClient {
 
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
+  bool _isPresignedExternal(Uri uri) {
+    final base = Uri.parse(baseUrl);
+    return uri.hasScheme &&
+        uri.host.isNotEmpty &&
+        (uri.host != base.host || uri.port != base.port);
+  }
+
   /// Raw byte download (media/backup GET). Path may be absolute or relative.
   Future<Uint8List> getBytes(String pathOrUrl) async {
     final uri = pathOrUrl.startsWith('http')
         ? Uri.parse(pathOrUrl)
         : Uri.parse('$baseUrl$pathOrUrl');
     final headers = <String, String>{'Accept': '*/*'};
-    final token = await getAccessToken?.call();
-    if (token != null && token.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $token';
+    if (!_isPresignedExternal(uri)) {
+      final token = await getAccessToken?.call();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
     }
     final res = await http.get(uri, headers: headers).timeout(
       const Duration(seconds: 120),
@@ -60,6 +69,7 @@ class ApiClient {
   }
 
   /// Raw byte upload (media PUT). Path may be absolute upload_url or relative.
+  /// Presigned MinIO URLs omit Bearer; API-proxy paths keep JWT.
   Future<void> putBytes(String pathOrUrl, List<int> bytes, String contentType) async {
     final uri = pathOrUrl.startsWith('http')
         ? Uri.parse(pathOrUrl)
@@ -68,9 +78,11 @@ class ApiClient {
       'Content-Type': contentType,
       'Accept': 'application/json',
     };
-    final token = await getAccessToken?.call();
-    if (token != null && token.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $token';
+    if (!_isPresignedExternal(uri)) {
+      final token = await getAccessToken?.call();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
     }
     final res = await http.put(uri, headers: headers, body: bytes).timeout(
       const Duration(seconds: 120),

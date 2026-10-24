@@ -180,6 +180,7 @@ class ChatApi {
     bool viewOnce = false,
     String? envelopeB64,
     List<String>? mentionedUserIds,
+    String? linkPreviewId,
   }) async {
     final res = await _api.post('/v1/conversations/$conversationId/messages', {
       'client_message_id': clientMessageId ?? _uuid.v4(),
@@ -191,6 +192,7 @@ class ChatApi {
       'view_once': viewOnce,
       if (mentionedUserIds != null && mentionedUserIds.isNotEmpty)
         'mentioned_user_ids': mentionedUserIds,
+      if (linkPreviewId != null) 'link_preview_id': linkPreviewId,
     });
     return ChatMessage.fromJson(res, myUserId: myUserId);
   }
@@ -301,6 +303,28 @@ class ChatApi {
     await _api.post('/v1/conversations/$conversationId/read', {'seq': seq});
   }
 
+  Future<void> markUnread(String conversationId) async {
+    await _api.post('/v1/conversations/$conversationId/unread');
+  }
+
+  Future<List<MessageSearchHit>> searchMessages(String query, {int limit = 30}) async {
+    final q = Uri.encodeQueryComponent(query.trim());
+    if (q.isEmpty) return [];
+    final res = await _api.get('/v1/search/messages?q=$q&limit=$limit');
+    return (res['results'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>()
+        .map(MessageSearchHit.fromJson)
+        .toList();
+  }
+
+  Future<List<CallLogEntry>> listCalls() async {
+    final res = await _api.get('/v1/calls');
+    return (res['calls'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>()
+        .map(CallLogEntry.fromJson)
+        .toList();
+  }
+
   Future<String> wsTicket() async {
     final res = await _api.post('/v1/ws/ticket');
     return res['ticket'] as String;
@@ -333,6 +357,10 @@ class ChatApi {
     await _api.putBytes(uploadUrl, bytes, contentType);
     await completeMedia(id, bytes.length);
     return id;
+  }
+
+  Future<Map<String, dynamic>> fetchLinkPreview(String url) async {
+    return _api.post('/v1/link-previews', {'url': url});
   }
 
   Future<void> registerPush(String provider, String token) async {

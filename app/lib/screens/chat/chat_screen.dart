@@ -6,7 +6,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:record/record.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../models/chat_message.dart';
@@ -254,6 +256,11 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () => Navigator.pop(context, 'file'),
             ),
             ListTile(
+              leading: const Icon(Icons.mic_rounded),
+              title: const Text('Record voice note'),
+              onTap: () => Navigator.pop(context, 'record'),
+            ),
+            ListTile(
               leading: const Icon(Icons.mic_none_rounded),
               title: const Text('Voice note (file)'),
               onTap: () => Navigator.pop(context, 'voice'),
@@ -265,6 +272,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted || choice == null) return;
     final auth = context.read<AuthController>();
     final chat = context.read<ChatController>();
+    if (choice == 'record') {
+      await _recordVoice(auth.user!.id);
+      return;
+    }
     if (choice == 'image') {
       final x = await ImagePicker().pickImage(source: ImageSource.gallery);
       if (x == null) return;
@@ -294,6 +305,64 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     if (chat.error != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(chat.error!)));
+    }
+  }
+
+  Future<void> _recordVoice(String userId) async {
+    final recorder = AudioRecorder();
+    if (!await recorder.hasPermission()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Microphone permission required')),
+      );
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    final path =
+        '${dir.path}/relay-voice-${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
+    if (!mounted) {
+      await recorder.cancel();
+      return;
+    }
+    final keep = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Recording…'),
+        content: const Text('Tap stop when finished.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Stop & send'),
+          ),
+        ],
+      ),
+    );
+    final out = await recorder.stop();
+    await recorder.dispose();
+    if (keep != true || out == null) {
+      try {
+        await File(path).delete();
+      } catch (_) {}
+      return;
+    }
+    if (!mounted) return;
+    final chat = context.read<ChatController>();
+    await chat.sendFile(
+      userId: userId,
+      file: File(out),
+      contentType: 'audio/mp4',
+      voice: true,
+    );
+    if (chat.error != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(chat.error!)),
+      );
     }
   }
 

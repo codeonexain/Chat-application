@@ -18,18 +18,33 @@ type Conversation struct {
 	CreatedAt time.Time        `json:"created_at"`
 	UpdatedAt time.Time        `json:"updated_at"`
 	// hydrated for list
-	PeerUserID   string     `json:"peer_user_id,omitempty"`
-	PeerName     string     `json:"peer_name,omitempty"`
-	LastMessage  string     `json:"last_message,omitempty"`
-	LastSeq      int64      `json:"last_seq,omitempty"`
-	UnreadCount  int64      `json:"unread_count,omitempty"`
-	MutedUntil   *time.Time `json:"muted_until,omitempty"`
-	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
-	PinnedAt     *time.Time `json:"pinned_at,omitempty"`
-	MemberRole             string `json:"member_role,omitempty"`
-	Description            string `json:"description,omitempty"`
-	E2EERequired           bool   `json:"e2ee_required,omitempty"`
-	JoinApprovalRequired   bool   `json:"join_approval_required,omitempty"`
+	PeerUserID           string     `json:"peer_user_id,omitempty"`
+	PeerName             string     `json:"peer_name,omitempty"`
+	LastMessage          string     `json:"last_message,omitempty"`
+	LastMessageType      string     `json:"last_message_type,omitempty"`
+	LastSenderID         string     `json:"last_sender_id,omitempty"`
+	LastDeliveryState    string     `json:"last_delivery_state,omitempty"`
+	LastSeq              int64      `json:"last_seq,omitempty"`
+	UnreadCount          int64      `json:"unread_count,omitempty"`
+	MutedUntil           *time.Time `json:"muted_until,omitempty"`
+	ArchivedAt           *time.Time `json:"archived_at,omitempty"`
+	PinnedAt             *time.Time `json:"pinned_at,omitempty"`
+	MemberRole           string     `json:"member_role,omitempty"`
+	Description          string     `json:"description,omitempty"`
+	E2EERequired         bool       `json:"e2ee_required,omitempty"`
+	JoinApprovalRequired bool       `json:"join_approval_required,omitempty"`
+}
+
+// MessageSearchHit is a cross-conversation plaintext search result.
+type MessageSearchHit struct {
+	MessageID        string    `json:"message_id"`
+	ConversationID   string    `json:"conversation_id"`
+	ConversationTitle string   `json:"conversation_title"`
+	SenderID         string    `json:"sender_id"`
+	Body             string    `json:"body"`
+	Seq              int64     `json:"seq"`
+	CreatedAt        time.Time `json:"created_at"`
+	MessageType      string    `json:"message_type,omitempty"`
 }
 
 type GroupMember struct {
@@ -69,6 +84,8 @@ type Message struct {
 	ViewOnce             bool          `json:"view_once,omitempty"`
 	PollOptions          []PollOption  `json:"poll_options,omitempty"`
 	MentionedUserIDs     []string      `json:"mentioned_user_ids,omitempty"`
+	LinkPreviewID        *string       `json:"link_preview_id,omitempty"`
+	LinkPreview          *LinkPreview  `json:"link_preview,omitempty"`
 }
 
 type PollOption struct {
@@ -120,10 +137,23 @@ type MediaObject struct {
 	StorageKey  string    `json:"storage_key"`
 	ContentType string    `json:"content_type"`
 	ByteSize    int64     `json:"byte_size"`
+	SHA256      string    `json:"sha256,omitempty"`
 	Status      string    `json:"status"`
 	UploadURL   string    `json:"upload_url,omitempty"`
 	DownloadURL string    `json:"download_url,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type LinkPreview struct {
+	ID           string    `json:"id"`
+	URLHash      string    `json:"url_hash,omitempty"`
+	CanonicalURL string    `json:"canonical_url"`
+	Title        string    `json:"title"`
+	Description  string    `json:"description"`
+	ImageURL     string    `json:"image_url,omitempty"`
+	Status       string    `json:"status"`
+	FetchedAt    time.Time `json:"fetched_at"`
+	ExpiresAt    time.Time `json:"expires_at"`
 }
 
 type StatusPost struct {

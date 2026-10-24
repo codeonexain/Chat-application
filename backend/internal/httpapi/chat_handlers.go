@@ -27,6 +27,7 @@ type sendBody struct {
 	MessageType      string   `json:"message_type"`
 	ViewOnce         bool     `json:"view_once"`
 	MentionedUserIDs []string `json:"mentioned_user_ids"`
+	LinkPreviewID    *string  `json:"link_preview_id"`
 }
 
 type editBody struct {
@@ -135,6 +136,7 @@ func handleSendMessage(chat *service.ChatService) http.HandlerFunc {
 			MessageType:      req.MessageType,
 			ViewOnce:         req.ViewOnce,
 			MentionedUserIDs: req.MentionedUserIDs,
+			LinkPreviewID:    req.LinkPreviewID,
 		})
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
@@ -201,6 +203,29 @@ func handleRead(chat *service.ChatService) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "read"})
+	}
+}
+
+func handleMarkUnread(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := chat.MarkUnread(r.Context(), UserID(r.Context()), chi.URLParam(r, "id")); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "unread"})
+	}
+}
+
+func handleSearchMessages(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		hits, err := chat.SearchMessages(r.Context(), UserID(r.Context()), q, limit)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"results": hits})
 	}
 }
 

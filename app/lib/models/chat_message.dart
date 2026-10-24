@@ -41,6 +41,35 @@ class MessageReaction {
   }
 }
 
+class LinkPreview {
+  const LinkPreview({
+    required this.id,
+    required this.canonicalUrl,
+    this.title = '',
+    this.description = '',
+    this.imageUrl = '',
+    this.status = 'ok',
+  });
+
+  final String id;
+  final String canonicalUrl;
+  final String title;
+  final String description;
+  final String imageUrl;
+  final String status;
+
+  factory LinkPreview.fromJson(Map<String, dynamic> json) {
+    return LinkPreview(
+      id: json['id'] as String? ?? '',
+      canonicalUrl: json['canonical_url'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      imageUrl: json['image_url'] as String? ?? '',
+      status: json['status'] as String? ?? 'ok',
+    );
+  }
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -65,6 +94,7 @@ class ChatMessage {
     this.localMediaPath,
     this.mediaContentType,
     this.mentionedUserIds = const [],
+    this.linkPreview,
   });
 
   final String id;
@@ -91,6 +121,7 @@ class ChatMessage {
   final String? localMediaPath;
   final String? mediaContentType;
   final List<String> mentionedUserIds;
+  final LinkPreview? linkPreview;
 
   bool get isSystem => messageType == 'system';
 
@@ -114,6 +145,7 @@ class ChatMessage {
     String? localMediaPath,
     String? mediaContentType,
     List<String>? mentionedUserIds,
+    LinkPreview? linkPreview,
   }) {
     return ChatMessage(
       id: id,
@@ -139,6 +171,7 @@ class ChatMessage {
       localMediaPath: localMediaPath ?? this.localMediaPath,
       mediaContentType: mediaContentType ?? this.mediaContentType,
       mentionedUserIds: mentionedUserIds ?? this.mentionedUserIds,
+      linkPreview: linkPreview ?? this.linkPreview,
     );
   }
 
@@ -187,6 +220,9 @@ class ChatMessage {
       mentionedUserIds: (json['mentioned_user_ids'] as List<dynamic>? ?? [])
           .map((e) => e.toString())
           .toList(),
+      linkPreview: json['link_preview'] is Map<String, dynamic>
+          ? LinkPreview.fromJson(json['link_preview'] as Map<String, dynamic>)
+          : null,
     );
   }
 }

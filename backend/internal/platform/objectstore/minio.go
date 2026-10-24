@@ -2,15 +2,22 @@ package objectstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 const MaxObjectBytes = 64 << 20 // 64 MiB
+const MaxVoiceBytes = 16 << 20  // 16 MiB
+const PresignTTL = 15 * time.Minute
+
+var ErrNotSupported = errors.New("objectstore: operation not supported")
 
 // Store is the object storage surface used by media upload/download.
 type Store interface {
@@ -19,6 +26,8 @@ type Store interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, string, int64, error)
 	Head(ctx context.Context, key string) (size int64, contentType string, err error)
 	Delete(ctx context.Context, key string) error
+	PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error)
+	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
 type MinIO struct {
@@ -79,6 +88,28 @@ func (m *MinIO) Delete(ctx context.Context, key string) error {
 	return m.client.RemoveObject(ctx, m.bucket, key, minio.RemoveObjectOptions{})
 }
 
+func (m *MinIO) PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		ttl = PresignTTL
+	}
+	u, err := m.client.PresignedPutObject(ctx, m.bucket, key, ttl)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+func (m *MinIO) PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		ttl = PresignTTL
+	}
+	u, err := m.client.PresignedGetObject(ctx, m.bucket, key, ttl, url.Values{})
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
 // Memory is an in-process Store for unit tests.
 type Memory struct {
 	objects map[string]memObj
@@ -133,6 +164,14 @@ func (m *Memory) Head(_ context.Context, key string) (int64, string, error) {
 func (m *Memory) Delete(_ context.Context, key string) error {
 	delete(m.objects, key)
 	return nil
+}
+
+func (m *Memory) PresignPut(context.Context, string, string, time.Duration) (string, error) {
+	return "", ErrNotSupported
+}
+
+func (m *Memory) PresignGet(context.Context, string, time.Duration) (string, error) {
+	return "", ErrNotSupported
 }
 
 type bytesReader struct {

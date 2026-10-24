@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -90,24 +91,17 @@ func (r *ChatRepo) MemberIDs(ctx context.Context, conversationID string) ([]stri
 	return out, rows.Err()
 }
 
-func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchived bool) ([]domain.Conversation, error) {
+// ListForUser returns inbox rows. archivedOnly=false → active (non-archived);
+// archivedOnly=true → archived only.
+func (r *ChatRepo) ListForUser(ctx context.Context, userID string, archivedOnly bool) ([]domain.Conversation, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT c.id, c.type, c.title, COALESCE(c.description, ''), c.created_at, c.updated_at,
 			COALESCE(c.e2ee_required, false), COALESCE(c.join_approval_required, false),
-			COALESCE((
-				SELECT m.body FROM messages m
-				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
-				WHERE m.conversation_id = c.id AND h.message_id IS NULL
-				  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
-				ORDER BY m.seq DESC NULLS LAST LIMIT 1
-			), ''),
-			COALESCE((
-				SELECT m.seq FROM messages m
-				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
-				WHERE m.conversation_id = c.id AND h.message_id IS NULL
-				  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
-				ORDER BY m.seq DESC NULLS LAST LIMIT 1
-			), 0),
+			COALESCE(lm.body, ''),
+			COALESCE(lm.message_type, 'text'),
+			COALESCE(lm.sender_id::text, ''),
+			COALESCE(lm.delivery_state, ''),
+			COALESCE(lm.seq, 0),
 			COALESCE((
 				SELECT COUNT(*) FROM messages m
 				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
@@ -130,10 +124,25 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchiv
 			cm.muted_until, cm.archived_at, cm.pinned_at, cm.role
 		FROM conversations c
 		JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $1 AND cm.left_at IS NULL
-		WHERE ($2::boolean OR cm.archived_at IS NULL)
+		LEFT JOIN LATERAL (
+			SELECT m.body, m.message_type, m.sender_id, m.seq,
+				CASE WHEN m.sender_id = $1 THEN COALESCE((
+					SELECT md.state::text FROM message_delivery md
+					WHERE md.message_id = m.id
+					ORDER BY CASE md.state WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 ELSE 1 END DESC
+					LIMIT 1
+				), 'sent') ELSE '' END AS delivery_state
+			FROM messages m
+			LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
+			WHERE m.conversation_id = c.id AND h.message_id IS NULL
+			  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
+			ORDER BY m.seq DESC NULLS LAST
+			LIMIT 1
+		) lm ON true
+		WHERE CASE WHEN $2 THEN cm.archived_at IS NOT NULL ELSE cm.archived_at IS NULL END
 		ORDER BY cm.pinned_at DESC NULLS LAST, c.updated_at DESC
 		LIMIT 100
-	`, userID, includeArchived)
+	`, userID, archivedOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +153,8 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchiv
 		var typ string
 		if err := rows.Scan(&c.ID, &typ, &c.Title, &c.Description, &c.CreatedAt, &c.UpdatedAt,
 			&c.E2EERequired, &c.JoinApprovalRequired,
-			&c.LastMessage, &c.LastSeq, &c.UnreadCount, &c.PeerUserID, &c.PeerName,
+			&c.LastMessage, &c.LastMessageType, &c.LastSenderID, &c.LastDeliveryState,
+			&c.LastSeq, &c.UnreadCount, &c.PeerUserID, &c.PeerName,
 			&c.MutedUntil, &c.ArchivedAt, &c.PinnedAt, &c.MemberRole); err != nil {
 			return nil, err
 		}
@@ -153,6 +163,67 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchiv
 			c.Title = c.PeerName
 		}
 		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *ChatRepo) MarkUnread(ctx context.Context, conversationID, userID string) error {
+	// Drop read cursor one behind the latest visible peer-or-any message so unread ≥ 1 when possible.
+	_, err := r.db.Exec(ctx, `
+		UPDATE conversation_members cm
+		SET last_read_seq = GREATEST(0, COALESCE((
+			SELECT MAX(m.seq) - 1 FROM messages m
+			LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = cm.user_id
+			WHERE m.conversation_id = cm.conversation_id AND h.message_id IS NULL
+			  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
+		), 0))
+		WHERE cm.conversation_id = $1 AND cm.user_id = $2 AND cm.left_at IS NULL
+	`, conversationID, userID)
+	return err
+}
+
+func (r *ChatRepo) SearchMessages(ctx context.Context, userID, query string, limit int) ([]domain.MessageSearchHit, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 30
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT m.id::text, m.conversation_id::text,
+			COALESCE(NULLIF(c.title, ''), (
+				SELECT u.display_name FROM conversation_members x
+				JOIN users u ON u.id = x.user_id
+				WHERE x.conversation_id = c.id AND x.user_id <> $1 AND x.left_at IS NULL
+				LIMIT 1
+			), 'Chat'),
+			m.sender_id::text, m.body, m.seq, m.created_at, COALESCE(m.message_type, 'text')
+		FROM messages m
+		JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
+			AND cm.user_id = $1 AND cm.left_at IS NULL
+		JOIN conversations c ON c.id = m.conversation_id
+		LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
+		WHERE h.message_id IS NULL
+		  AND m.seq > COALESCE(cm.cleared_before_seq, 0)
+		  AND m.deleted_for_everyone_at IS NULL
+		  AND m.body ILIKE $2
+		  AND m.body <> ''
+		ORDER BY m.created_at DESC
+		LIMIT $3
+	`, userID, "%"+q+"%", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.MessageSearchHit, 0)
+	for rows.Next() {
+		var h domain.MessageSearchHit
+		if err := rows.Scan(&h.MessageID, &h.ConversationID, &h.ConversationTitle,
+			&h.SenderID, &h.Body, &h.Seq, &h.CreatedAt, &h.MessageType); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
 	}
 	return out, rows.Err()
 }
@@ -189,11 +260,11 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 		INSERT INTO messages (
 			id, conversation_id, sender_id, sender_device_id, client_message_id,
 			seq, body, envelope, reply_to_id, forwarded_from_id, created_at, message_type, media_id,
-			expires_at, view_once, mentioned_user_ids
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			expires_at, view_once, mentioned_user_ids, link_preview_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 	`, m.ID, m.ConversationID, m.SenderID, m.SenderDeviceID, m.ClientMessageID,
 		m.Seq, m.Body, m.Envelope, m.ReplyToID, m.ForwardedFromID, m.CreatedAt, m.MessageType, m.MediaID,
-		m.ExpiresAt, m.ViewOnce, mentions)
+		m.ExpiresAt, m.ViewOnce, mentions, m.LinkPreviewID)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -207,7 +278,7 @@ const messageSelectCols = `
 	m.id, m.conversation_id, m.sender_id, m.sender_device_id, m.client_message_id, m.seq, m.body,
 	m.envelope, m.reply_to_id, m.forwarded_from_id, m.edited_at, m.deleted_for_everyone_at, m.created_at,
 	COALESCE(m.message_type, 'text'), m.media_id, m.expires_at, COALESCE(m.view_once, false),
-	COALESCE(m.mentioned_user_ids, '{}'::uuid[])
+	COALESCE(m.mentioned_user_ids, '{}'::uuid[]), m.link_preview_id
 `
 
 func (r *ChatRepo) ByClientID(ctx context.Context, deviceID, clientMessageID string) (domain.Message, error) {
@@ -416,7 +487,7 @@ func (r *ChatRepo) scanMessage(ctx context.Context, q string, args ...any) (doma
 	err := r.db.QueryRow(ctx, q, args...).Scan(
 		&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
 		&m.Envelope, &m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
-		&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce, &m.MentionedUserIDs,
+		&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce, &m.MentionedUserIDs, &m.LinkPreviewID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Message{}, ErrNotFound
@@ -434,7 +505,7 @@ func scanMessages(rows pgx.Rows) ([]domain.Message, error) {
 		if err := rows.Scan(
 			&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
 			&m.Envelope, &m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
-			&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce, &m.MentionedUserIDs,
+			&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce, &m.MentionedUserIDs, &m.LinkPreviewID,
 		); err != nil {
 			return nil, err
 		}

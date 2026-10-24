@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:just_audio/just_audio.dart';
 
 import '../core/theme/app_colors.dart';
 import '../models/chat_message.dart';
@@ -156,29 +157,31 @@ class MessageBubble extends StatelessWidget {
                         ),
                       ),
                     )
+                  else if (message.messageType == 'voice')
+                    _VoicePlayButton(path: message.localMediaPath!)
                   else
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          message.messageType == 'voice'
-                              ? Icons.mic_rounded
-                              : Icons.insert_drive_file_outlined,
+                        const Icon(
+                          Icons.insert_drive_file_outlined,
                           size: 18,
                           color: AppColors.signal,
                         ),
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            message.messageType == 'voice'
-                                ? 'Voice note'
-                                : 'Attachment',
+                            'Attachment',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                         ),
                       ],
                     ),
                   if (message.body.isNotEmpty) const SizedBox(height: 8),
+                ],
+                if (!deleted && message.linkPreview != null) ...[
+                  _LinkPreviewCard(preview: message.linkPreview!),
+                  const SizedBox(height: 8),
                 ],
                 if (deleted || message.body.isNotEmpty)
                   deleted
@@ -276,6 +279,101 @@ class MessageBubble extends StatelessWidget {
       map[r.emoji] = (map[r.emoji] ?? 0) + 1;
     }
     return map;
+  }
+}
+
+class _VoicePlayButton extends StatefulWidget {
+  const _VoicePlayButton({required this.path});
+  final String path;
+
+  @override
+  State<_VoicePlayButton> createState() => _VoicePlayButtonState();
+}
+
+class _VoicePlayButtonState extends State<_VoicePlayButton> {
+  final _player = AudioPlayer();
+  bool _playing = false;
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    if (_playing) {
+      await _player.stop();
+      setState(() => _playing = false);
+      return;
+    }
+    await _player.setFilePath(widget.path);
+    setState(() => _playing = true);
+    await _player.play();
+    if (mounted) setState(() => _playing = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          onPressed: _toggle,
+          icon: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+          color: AppColors.signal,
+        ),
+        Text(
+          _playing ? 'Playing…' : 'Voice note',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      ],
+    );
+  }
+}
+
+class _LinkPreviewCard extends StatelessWidget {
+  const _LinkPreviewCard({required this.preview});
+  final LinkPreview preview;
+
+  @override
+  Widget build(BuildContext context) {
+    if (preview.status != 'ok') return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.paper.withValues(alpha: 0.7),
+        border: Border.all(color: AppColors.line),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (preview.title.isNotEmpty)
+            Text(
+              preview.title,
+              style: Theme.of(context).textTheme.titleSmall,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          if (preview.description.isNotEmpty)
+            Text(
+              preview.description,
+              style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+          Text(
+            preview.canonicalUrl,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: AppColors.signal,
+                ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
   }
 }
 

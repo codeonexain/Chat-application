@@ -8,7 +8,7 @@ import '../../state/chat_controller.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../../widgets/brand_mark.dart';
 import '../../widgets/relay_text_field.dart';
-import '../home/home_screen.dart';
+import '../home/main_shell.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -86,7 +86,7 @@ class _AuthScreenState extends State<AuthScreen>
     await chat.loadFor(auth.user!);
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      MaterialPageRoute(builder: (_) => const MainShell()),
     );
   }
 

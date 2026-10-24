@@ -153,6 +153,7 @@ func main() {
 		WithE2EEKeys(e2eeRepo)
 	publicBase := getenvPublicBase(cfg.HTTPAddr)
 	mediaSvc := service.NewMediaService(mediaRepo, chatSvc, store, publicBase, logger)
+	linkPreviewSvc := service.NewLinkPreviewService(repository.NewLinkPreviewRepo(db))
 	pushSvc := service.NewPushService(pushRepo, logger)
 	backupRepo := repository.NewBackupRepo(db)
 	e2eeSvc := service.NewE2EEService(e2eeRepo, hub).
@@ -174,6 +175,7 @@ func main() {
 		Account:     accountSvc,
 		Chat:        chatSvc,
 		Media:       mediaSvc,
+		LinkPreview: linkPreviewSvc,
 		Push:        pushSvc,
 		E2EE:        e2eeSvc,
 		StatusCall:  statusSvc,

@@ -1,10 +1,10 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.7.0
+  version: 0.9.0
   description: |
-    Relay chat backend. Messaging, media (MinIO), push, groups (roles/invites/mentions),
-    polls, calls, Signal-ready E2EE, P8 export/reports.
+    Relay chat backend. Messaging, home/inbox (archive filter, mark-unread, search),
+    media, groups, polls, calls history, Signal E2EE, P8 export/reports.
 servers:
   - url: http://localhost:8080
 tags:
@@ -341,12 +341,17 @@ paths:
   /v1/conversations:
     get:
       tags: [chat]
-      summary: List conversations
+      summary: List conversations (active inbox, or archived-only)
       security:
         - bearerAuth: []
+      parameters:
+        - in: query
+          name: archived
+          schema: { type: boolean, default: false }
+          description: When true, return archived chats only; when false, active inbox only
       responses:
         "200":
-          description: Conversations
+          description: Conversations with last_message_type, last_sender_id, last_delivery_state
   /v1/conversations/direct:
     post:
       tags: [chat]
@@ -437,6 +442,35 @@ paths:
       responses:
         "200":
           description: Read cursor updated
+  /v1/conversations/{id}/unread:
+    post:
+      tags: [chat]
+      summary: Mark conversation unread
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Unread cursor set
+  /v1/search/messages:
+    get:
+      tags: [chat]
+      summary: Search plaintext messages across conversations
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 30 }
+      responses:
+        "200":
+          description: Search hits
   /v1/messages/{messageId}:
     patch:
       tags: [chat]
@@ -713,38 +747,103 @@ paths:
   /v1/media/upload-url:
     post:
       tags: [chat]
-      summary: Create media upload slot
+      summary: Create media upload slot (presigned PUT URL when MinIO configured; auth-proxy path otherwise)
       security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_type]
+              properties:
+                content_type:
+                  type: string
+                  description: MIME allowlist — image/jpeg|png|webp|gif, audio/*, video/mp4, application/pdf, application/octet-stream (E2EE)
       responses:
-        "201": { description: Media object with upload_url }
+        "201":
+          description: Media object with upload_url
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaObject"
+        "400":
+          $ref: "#/components/responses/Error"
+  /v1/media/{id}:
+    get:
+      tags: [chat]
+      summary: Get media object metadata and download URL
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Media object
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaObject"
+        "403":
+          $ref: "#/components/responses/Error"
   /v1/media/{id}/upload:
     put:
       tags: [chat]
-      summary: Upload media bytes
+      summary: Upload media bytes via auth proxy (fallback when upload_url is relative)
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
           name: id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
       responses:
-        "200": { description: Uploaded }
+        "200":
+          description: Uploaded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaObject"
+        "400":
+          $ref: "#/components/responses/Error"
   /v1/media/{id}/complete:
     post:
       tags: [chat]
-      summary: Finalize media upload
+      summary: Finalize media upload (sha256, magic sniff, quota, dedupe)
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
           name: id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                byte_size: { type: integer, format: int64 }
       responses:
-        "200": { description: Completed }
+        "200":
+          description: Completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaObject"
+        "400":
+          $ref: "#/components/responses/Error"
   /v1/media/{id}/download:
     get:
       tags: [chat]
-      summary: Download media bytes
+      summary: Download media bytes via auth proxy (fallback when download_url is relative)
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -752,7 +851,36 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        "200": { description: Binary object }
+        "200":
+          description: Binary object
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /v1/link-previews:
+    post:
+      tags: [chat]
+      summary: Fetch SSRF-safe Open Graph link preview (cached)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+      responses:
+        "200":
+          description: Link preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkPreview"
+        "400":
+          $ref: "#/components/responses/Error"
   /v1/push/tokens:
     post:
       tags: [chat]
@@ -874,6 +1002,12 @@ paths:
       responses:
         "200": { description: Acked }
   /v1/calls:
+    get:
+      tags: [chat]
+      summary: List recent call sessions for the current user
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Call history }
     post:
       tags: [chat]
       summary: Start a call (returns ice_servers)
@@ -1063,6 +1197,11 @@ components:
         envelope: { type: string, format: byte, description: Opaque E2EE ciphertext }
         reply_to_id: { type: string, format: uuid, nullable: true }
         media_id: { type: string, format: uuid, nullable: true }
+        link_preview_id: { type: string, format: uuid, nullable: true }
+        link_preview:
+          allOf:
+            - $ref: "#/components/schemas/LinkPreview"
+          nullable: true
         expires_at: { type: string, format: date-time, nullable: true }
         view_once: { type: boolean }
         poll_options:
@@ -1081,4 +1220,37 @@ components:
           type: string
           enum: [sent, delivered, read]
           description: Present for the sender when listing messages
+    MediaObject:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        owner_user_id: { type: string, format: uuid }
+        storage_key: { type: string }
+        content_type: { type: string }
+        byte_size: { type: integer, format: int64 }
+        sha256: { type: string, description: Hex digest set on complete/upload }
+        status:
+          type: string
+          enum: [pending, uploaded, attached, orphaned, deleted]
+        upload_url:
+          type: string
+          description: Absolute presigned PUT when MinIO; relative /v1/media/{id}/upload for Memory
+        download_url:
+          type: string
+          description: Absolute presigned GET when MinIO; relative /v1/media/{id}/download for Memory
+        created_at: { type: string, format: date-time }
+    LinkPreview:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        url_hash: { type: string }
+        canonical_url: { type: string }
+        title: { type: string }
+        description: { type: string }
+        image_url: { type: string }
+        status:
+          type: string
+          enum: [ok, failed, blocked]
+        fetched_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
 

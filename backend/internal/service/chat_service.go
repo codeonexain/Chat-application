@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/relay/chat/internal/domain"
+	"github.com/relay/chat/internal/platform/objectstore"
 	"github.com/relay/chat/internal/platform/queue"
 	"github.com/relay/chat/internal/realtime"
 	"github.com/relay/chat/internal/repository"
@@ -141,8 +142,23 @@ func (s *ChatService) ListConversations(ctx context.Context, userID string) ([]d
 	return s.ListConversationsOpt(ctx, userID, false)
 }
 
-func (s *ChatService) ListConversationsOpt(ctx context.Context, userID string, includeArchived bool) ([]domain.Conversation, error) {
-	return s.chat.ListForUser(ctx, userID, includeArchived)
+func (s *ChatService) ListConversationsOpt(ctx context.Context, userID string, archivedOnly bool) ([]domain.Conversation, error) {
+	return s.chat.ListForUser(ctx, userID, archivedOnly)
+}
+
+func (s *ChatService) MarkUnread(ctx context.Context, userID, conversationID string) error {
+	ok, err := s.chat.IsMember(ctx, conversationID, userID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrForbidden
+	}
+	return s.chat.MarkUnread(ctx, conversationID, userID)
+}
+
+func (s *ChatService) SearchMessages(ctx context.Context, userID, query string, limit int) ([]domain.MessageSearchHit, error) {
+	return s.chat.SearchMessages(ctx, userID, query, limit)
 }
 
 type SendInput struct {
@@ -158,6 +174,7 @@ type SendInput struct {
 	MessageType      string
 	ViewOnce         bool
 	MentionedUserIDs []string
+	LinkPreviewID    *string
 }
 
 func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, error) {
@@ -197,6 +214,13 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 			return domain.Message{}, ErrForbidden
 		}
 		if m.Status != "uploaded" && m.Status != "attached" {
+			return domain.Message{}, ErrValidation
+		}
+		max := int64(objectstore.MaxObjectBytes)
+		if in.MessageType == "voice" || strings.HasPrefix(strings.ToLower(m.ContentType), "audio/") {
+			max = int64(objectstore.MaxVoiceBytes)
+		}
+		if m.ByteSize > max {
 			return domain.Message{}, ErrValidation
 		}
 	}
@@ -280,6 +304,7 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 		ViewOnce:         in.ViewOnce,
 		ExpiresAt:        expiresAt,
 		MentionedUserIDs: mentions,
+		LinkPreviewID:    in.LinkPreviewID,
 		CreatedAt:        time.Now().UTC(),
 	}
 	msg, err = s.chat.InsertMessage(ctx, msg)
@@ -454,6 +479,11 @@ func (s *ChatService) DeleteForEveryone(ctx context.Context, userID, messageID s
 			return domain.Message{}, ErrNotFound
 		}
 		return domain.Message{}, err
+	}
+	if msg.MediaID != nil && s.media != nil {
+		if n, err := s.media.RefCount(ctx, *msg.MediaID); err == nil && n == 0 {
+			_ = s.media.MarkOrphaned(ctx, *msg.MediaID)
+		}
 	}
 	members, _ := s.chat.MemberIDs(ctx, msg.ConversationID)
 	raw, _ := json.Marshal(msg)
