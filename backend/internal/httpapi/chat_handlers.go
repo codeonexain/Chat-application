@@ -19,13 +19,14 @@ type directBody struct {
 }
 
 type sendBody struct {
-	ClientMessageID string  `json:"client_message_id"`
-	Body            string  `json:"body"`
-	EnvelopeB64     string  `json:"envelope"`
-	ReplyToID       *string `json:"reply_to_id"`
-	MediaID         *string `json:"media_id"`
-	MessageType     string  `json:"message_type"`
-	ViewOnce        bool    `json:"view_once"`
+	ClientMessageID  string   `json:"client_message_id"`
+	Body             string   `json:"body"`
+	EnvelopeB64      string   `json:"envelope"`
+	ReplyToID        *string  `json:"reply_to_id"`
+	MediaID          *string  `json:"media_id"`
+	MessageType      string   `json:"message_type"`
+	ViewOnce         bool     `json:"view_once"`
+	MentionedUserIDs []string `json:"mentioned_user_ids"`
 }
 
 type editBody struct {
@@ -123,16 +124,17 @@ func handleSendMessage(chat *service.ChatService) http.HandlerFunc {
 			envelope = raw
 		}
 		msg, err := chat.Send(r.Context(), service.SendInput{
-			ConversationID:  id,
-			SenderID:        UserID(r.Context()),
-			SenderDeviceID:  DeviceID(r.Context()),
-			ClientMessageID: req.ClientMessageID,
-			Body:            req.Body,
-			Envelope:        envelope,
-			ReplyToID:       req.ReplyToID,
-			MediaID:         req.MediaID,
-			MessageType:     req.MessageType,
-			ViewOnce:        req.ViewOnce,
+			ConversationID:   id,
+			SenderID:         UserID(r.Context()),
+			SenderDeviceID:   DeviceID(r.Context()),
+			ClientMessageID:  req.ClientMessageID,
+			Body:             req.Body,
+			Envelope:         envelope,
+			ReplyToID:        req.ReplyToID,
+			MediaID:          req.MediaID,
+			MessageType:      req.MessageType,
+			ViewOnce:         req.ViewOnce,
+			MentionedUserIDs: req.MentionedUserIDs,
 		})
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))

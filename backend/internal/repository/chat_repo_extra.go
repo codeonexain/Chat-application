@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/relay/chat/internal/domain"
 )
 
@@ -237,4 +238,135 @@ func (r *ChatRepo) MemberRole(ctx context.Context, convID, userID string) (strin
 		WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL
 	`, convID, userID).Scan(&role)
 	return role, err
+}
+
+func (r *ChatRepo) ConversationType(ctx context.Context, convID string) (string, error) {
+	var typ string
+	err := r.db.QueryRow(ctx, `SELECT type FROM conversations WHERE id = $1`, convID).Scan(&typ)
+	return typ, err
+}
+
+func (r *ChatRepo) ListMembersWithRoles(ctx context.Context, conversationID string) ([]domain.GroupMember, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT user_id::text, role FROM conversation_members
+		WHERE conversation_id = $1 AND left_at IS NULL
+		ORDER BY
+			CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+			joined_at ASC
+	`, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.GroupMember, 0)
+	for rows.Next() {
+		var m domain.GroupMember
+		if err := rows.Scan(&m.UserID, &m.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *ChatRepo) CountOwners(ctx context.Context, convID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(*) FROM conversation_members
+		WHERE conversation_id = $1 AND left_at IS NULL AND role = 'owner'
+	`, convID).Scan(&n)
+	return n, err
+}
+
+func (r *ChatRepo) SetMemberRole(ctx context.Context, convID, userID, role string) error {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE conversation_members SET role = $3
+		WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL
+	`, convID, userID, role)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *ChatRepo) TransferOwner(ctx context.Context, convID, fromOwner, toUser string) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
+		UPDATE conversation_members SET role = 'admin'
+		WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL AND role = 'owner'
+	`, convID, fromOwner)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	tag, err = tx.Exec(ctx, `
+		UPDATE conversation_members SET role = 'owner'
+		WHERE conversation_id = $1 AND user_id = $2 AND left_at IS NULL
+	`, convID, toUser)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}
+
+type GroupSettingsPatch struct {
+	Title                *string
+	Description          *string
+	JoinApprovalRequired *bool
+}
+
+func (r *ChatRepo) PatchGroupSettings(ctx context.Context, convID string, p GroupSettingsPatch) error {
+	if p.Title != nil {
+		if _, err := r.db.Exec(ctx, `
+			UPDATE conversations SET title = $2, updated_at = NOW() WHERE id = $1 AND type = 'group'
+		`, convID, *p.Title); err != nil {
+			return err
+		}
+	}
+	if p.Description != nil {
+		if _, err := r.db.Exec(ctx, `
+			UPDATE conversations SET description = $2, updated_at = NOW() WHERE id = $1 AND type = 'group'
+		`, convID, *p.Description); err != nil {
+			return err
+		}
+	}
+	if p.JoinApprovalRequired != nil {
+		if _, err := r.db.Exec(ctx, `
+			UPDATE conversations SET join_approval_required = $2, updated_at = NOW()
+			WHERE id = $1 AND type = 'group'
+		`, convID, *p.JoinApprovalRequired); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *ChatRepo) InsertConversationEvent(ctx context.Context, conversationID string, seq int64, kind string, payload []byte) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO conversation_events (id, conversation_id, seq, kind, payload, created_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
+		ON CONFLICT (conversation_id, seq) DO NOTHING
+	`, uuid.NewString(), conversationID, seq, kind, string(payload))
+	return err
+}
+
+func (r *ChatRepo) MemberCount(ctx context.Context, convID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(*) FROM conversation_members
+		WHERE conversation_id = $1 AND left_at IS NULL
+	`, convID).Scan(&n)
+	return n, err
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.6.0"
+const APIVersion = "0.7.0"
 
 type Dependencies struct {
 	Config      config.Config
@@ -86,12 +86,17 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/conversations/direct", handleCreateDirect(deps.Chat))
 					r.Post("/conversations/groups", handleCreateGroup(deps.Chat))
 					r.Patch("/conversations/{id}", handlePatchConversation(deps.Chat))
+					r.Patch("/conversations/{id}/group", handlePatchGroup(deps.Chat))
+					r.Post("/conversations/{id}/transfer-owner", handleTransferOwner(deps.Chat))
+					r.Get("/conversations/{id}/invite-links", handleInviteList(deps.Chat))
 					r.Post("/conversations/{id}/invite-links", handleInviteCreate(deps.Chat))
+					r.Delete("/conversations/{id}/invite-links/{inviteId}", handleInviteRevoke(deps.Chat))
 					r.Get("/conversations/{id}/join-requests", handleJoinRequests(deps.Chat))
 					r.Post("/conversations/{id}/join-requests/{userId}/approve", handleJoinResolve(deps.Chat, true))
 					r.Post("/conversations/{id}/join-requests/{userId}/reject", handleJoinResolve(deps.Chat, false))
 					r.Post("/conversations/{id}/members/{userId}", handleGroupMember(deps.Chat, true))
 					r.Delete("/conversations/{id}/members/{userId}", handleGroupMember(deps.Chat, false))
+					r.Post("/conversations/{id}/members/{userId}/role", handleSetMemberRole(deps.Chat))
 					r.Get("/conversations/{id}/messages", handleListMessages(deps.Chat))
 					r.Post("/conversations/{id}/messages", handleSendMessage(deps.Chat))
 					r.Post("/conversations/{id}/polls", handleCreatePoll(deps.Chat))

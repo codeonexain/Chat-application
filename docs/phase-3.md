@@ -19,10 +19,16 @@
 - Receive path: decrypt matching `dest_registration_id` part; show lock placeholder on failure.
 - Session bootstrap installs real keys (no more random stub bytes).
 
-## Still later
+## Continued
 
-- Group sender keys.
-- Encrypted media before upload.
-- Multi-device sender sync (encrypt to own other devices).
-- Backup UI (passphrase → encrypt store → PUT `/v1/backups`).
-- Force `e2ee_required` default for new directs once both sides have keys.
+- Multi-device: encrypt to own other devices + `self_seal` + local plaintext cache.
+- Groups: sender-key distribute (SKDM) + GroupCipher.
+- Media: AES-GCM before upload; key/nonce in envelope `media` field.
+- New directs auto-`e2ee_required` when both users have key bundles.
+- Chat info: E2EE toggle + encrypted backup upload.
+
+## Continued (slice 2)
+
+- Persist sender-key store across restarts (`PersistentSenderKeyStore`).
+- Decrypt-and-download encrypted media in the bubble UI (`MessageBubble` + temp files).
+- Passphrase-wrapped backup upload/restore (PBKDF2 + AES-GCM).

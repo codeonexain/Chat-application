@@ -111,6 +111,18 @@ func (r *E2EERepo) BundlesForEncrypt(ctx context.Context, userID string) ([]doma
 	return list, nil
 }
 
+func (r *E2EERepo) UserHasKeys(ctx context.Context, userID string) (bool, error) {
+	var ok bool
+	err := r.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM device_key_bundles b
+			JOIN devices d ON d.id = b.device_id
+			WHERE d.user_id = $1 AND d.status = 'active'
+		)
+	`, userID).Scan(&ok)
+	return ok, err
+}
+
 func (r *E2EERepo) PeerUserIDsSharingChats(ctx context.Context, userID string) ([]string, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT DISTINCT cm2.user_id::text

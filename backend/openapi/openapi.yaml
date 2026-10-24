@@ -1,10 +1,10 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.6.0
+  version: 0.7.0
   description: |
-    Relay chat backend. Messaging, media (MinIO), push, groups, polls, calls,
-    Signal-ready E2EE (envelopes, encrypt bundles, backups), P8 export/reports.
+    Relay chat backend. Messaging, media (MinIO), push, groups (roles/invites/mentions),
+    polls, calls, Signal-ready E2EE, P8 export/reports.
 servers:
   - url: http://localhost:8080
 tags:
@@ -537,7 +537,101 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         "201": { description: Group created }
+  /v1/conversations/{id}/group:
+    patch:
+      tags: [chat]
+      summary: Update group title, description, join approval
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Updated }
+  /v1/conversations/{id}/transfer-owner:
+    post:
+      tags: [chat]
+      summary: Transfer group ownership
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Transferred }
+  /v1/conversations/{id}/members:
+    get:
+      tags: [chat]
+      summary: List group members with roles
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Members }
+  /v1/conversations/{id}/members/{userId}:
+    post:
+      tags: [chat]
+      summary: Add group member
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Added }
+    delete:
+      tags: [chat]
+      summary: Remove group member or leave
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Removed }
+  /v1/conversations/{id}/members/{userId}/role:
+    post:
+      tags: [chat]
+      summary: Set member role (admin or member)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Role updated }
   /v1/conversations/{id}/invite-links:
+    get:
+      tags: [chat]
+      summary: List group invite links
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Invites }
     post:
       tags: [chat]
       summary: Create group invite link
@@ -549,6 +643,66 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "201": { description: Invite created }
+  /v1/conversations/{id}/invite-links/{inviteId}:
+    delete:
+      tags: [chat]
+      summary: Revoke invite link
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: inviteId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Revoked }
+  /v1/conversations/{id}/join-requests:
+    get:
+      tags: [chat]
+      summary: List pending join requests
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Pending user ids }
+  /v1/conversations/{id}/join-requests/{userId}/approve:
+    post:
+      tags: [chat]
+      summary: Approve join request
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Approved }
+  /v1/conversations/{id}/join-requests/{userId}/reject:
+    post:
+      tags: [chat]
+      summary: Reject join request
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Rejected }
   /v1/joins:
     post:
       tags: [chat]

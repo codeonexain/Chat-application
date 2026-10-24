@@ -12,6 +12,10 @@ class Conversation {
     this.archived = false,
     this.muted = false,
     this.type = 'direct',
+    this.e2eeRequired = false,
+    this.description = '',
+    this.joinApprovalRequired = false,
+    this.memberRole = '',
   });
 
   final String id;
@@ -26,8 +30,17 @@ class Conversation {
   final bool archived;
   final bool muted;
   final String type;
+  final bool e2eeRequired;
+  final String description;
+  final bool joinApprovalRequired;
+  final String memberRole;
+
+  bool get isGroup => type == 'group';
+  bool get canManageGroup =>
+      memberRole == 'owner' || memberRole == 'admin';
 
   Conversation copyWith({
+    String? title,
     String? lastMessage,
     int? lastSeq,
     int? unreadCount,
@@ -35,10 +48,14 @@ class Conversation {
     bool? pinned,
     bool? archived,
     bool? muted,
+    bool? e2eeRequired,
+    String? description,
+    bool? joinApprovalRequired,
+    String? memberRole,
   }) {
     return Conversation(
       id: id,
-      title: title,
+      title: title ?? this.title,
       peerUserId: peerUserId,
       lastMessage: lastMessage ?? this.lastMessage,
       lastSeq: lastSeq ?? this.lastSeq,
@@ -49,6 +66,11 @@ class Conversation {
       archived: archived ?? this.archived,
       muted: muted ?? this.muted,
       type: type,
+      e2eeRequired: e2eeRequired ?? this.e2eeRequired,
+      description: description ?? this.description,
+      joinApprovalRequired:
+          joinApprovalRequired ?? this.joinApprovalRequired,
+      memberRole: memberRole ?? this.memberRole,
     );
   }
 
@@ -72,6 +94,10 @@ class Conversation {
       archived: json['archived_at'] != null,
       muted: json['muted_until'] != null,
       type: json['type'] as String? ?? 'direct',
+      e2eeRequired: json['e2ee_required'] as bool? ?? false,
+      description: json['description'] as String? ?? '',
+      joinApprovalRequired: json['join_approval_required'] as bool? ?? false,
+      memberRole: json['member_role'] as String? ?? '',
     );
   }
 }

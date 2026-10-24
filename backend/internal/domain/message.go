@@ -26,8 +26,15 @@ type Conversation struct {
 	MutedUntil   *time.Time `json:"muted_until,omitempty"`
 	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
 	PinnedAt     *time.Time `json:"pinned_at,omitempty"`
-	MemberRole   string     `json:"member_role,omitempty"`
-	Description  string     `json:"description,omitempty"`
+	MemberRole             string `json:"member_role,omitempty"`
+	Description            string `json:"description,omitempty"`
+	E2EERequired           bool   `json:"e2ee_required,omitempty"`
+	JoinApprovalRequired   bool   `json:"join_approval_required,omitempty"`
+}
+
+type GroupMember struct {
+	UserID string `json:"user_id"`
+	Role   string `json:"role"`
 }
 
 type ReplyPreview struct {
@@ -61,6 +68,7 @@ type Message struct {
 	ExpiresAt            *time.Time    `json:"expires_at,omitempty"`
 	ViewOnce             bool          `json:"view_once,omitempty"`
 	PollOptions          []PollOption  `json:"poll_options,omitempty"`
+	MentionedUserIDs     []string      `json:"mentioned_user_ids,omitempty"`
 }
 
 type PollOption struct {

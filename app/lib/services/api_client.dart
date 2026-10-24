@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -35,6 +36,28 @@ class ApiClient {
       _send('PUT', path, body: body);
 
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
+
+  /// Raw byte download (media/backup GET). Path may be absolute or relative.
+  Future<Uint8List> getBytes(String pathOrUrl) async {
+    final uri = pathOrUrl.startsWith('http')
+        ? Uri.parse(pathOrUrl)
+        : Uri.parse('$baseUrl$pathOrUrl');
+    final headers = <String, String>{'Accept': '*/*'};
+    final token = await getAccessToken?.call();
+    if (token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    final res = await http.get(uri, headers: headers).timeout(
+      const Duration(seconds: 120),
+    );
+    if (res.statusCode == 401) {
+      await onUnauthorized?.call();
+    }
+    if (res.statusCode >= 400) {
+      throw ApiException('Download failed', statusCode: res.statusCode);
+    }
+    return res.bodyBytes;
+  }
 
   /// Raw byte upload (media PUT). Path may be absolute upload_url or relative.
   Future<void> putBytes(String pathOrUrl, List<int> bytes, String contentType) async {

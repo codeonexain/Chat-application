@@ -24,6 +24,7 @@ type ChatService struct {
 	polls    *repository.PollRepo
 	media    *repository.MediaRepo
 	groups   *repository.GroupRepo
+	e2eeKeys *repository.E2EERepo
 	hub      *realtime.Hub
 	presence *realtime.PresenceStore
 	bus      *queue.Bus
@@ -60,6 +61,11 @@ func (s *ChatService) WithBus(bus *queue.Bus) *ChatService {
 
 func (s *ChatService) WithGroups(groups *repository.GroupRepo) *ChatService {
 	s.groups = groups
+	return s
+}
+
+func (s *ChatService) WithE2EEKeys(keys *repository.E2EERepo) *ChatService {
+	s.e2eeKeys = keys
 	return s
 }
 
@@ -110,6 +116,7 @@ func (s *ChatService) EnsureDirect(ctx context.Context, userID, peerID string) (
 		}
 		return domain.Conversation{}, err
 	}
+	s.maybeEnableE2EE(ctx, convID, userID, peerID)
 	list, _ := s.chat.ListForUser(ctx, userID, true)
 	for _, c := range list {
 		if c.ID == convID {
@@ -117,6 +124,17 @@ func (s *ChatService) EnsureDirect(ctx context.Context, userID, peerID string) (
 		}
 	}
 	return domain.Conversation{ID: convID, Type: domain.ConversationDirect}, nil
+}
+
+func (s *ChatService) maybeEnableE2EE(ctx context.Context, convID, userA, userB string) {
+	if s.e2eeKeys == nil {
+		return
+	}
+	aOK, _ := s.e2eeKeys.UserHasKeys(ctx, userA)
+	bOK, _ := s.e2eeKeys.UserHasKeys(ctx, userB)
+	if aOK && bOK {
+		_ = s.chat.SetE2EERequired(ctx, convID, true)
+	}
 }
 
 func (s *ChatService) ListConversations(ctx context.Context, userID string) ([]domain.Conversation, error) {
@@ -128,17 +146,18 @@ func (s *ChatService) ListConversationsOpt(ctx context.Context, userID string, i
 }
 
 type SendInput struct {
-	ConversationID  string
-	SenderID        string
-	SenderDeviceID  string
-	ClientMessageID string
-	Body            string
-	Envelope        []byte
-	ReplyToID       *string
-	ForwardedFromID *string
-	MediaID         *string
-	MessageType     string
-	ViewOnce        bool
+	ConversationID   string
+	SenderID         string
+	SenderDeviceID   string
+	ClientMessageID  string
+	Body             string
+	Envelope         []byte
+	ReplyToID        *string
+	ForwardedFromID  *string
+	MediaID          *string
+	MessageType      string
+	ViewOnce         bool
+	MentionedUserIDs []string
 }
 
 func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, error) {
@@ -203,12 +222,27 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 	if err != nil {
 		return domain.Message{}, err
 	}
-	for _, mid := range members {
-		if mid == in.SenderID {
-			continue
+	if in.MessageType != "system" {
+		for _, mid := range members {
+			if mid == in.SenderID {
+				continue
+			}
+			if blocked, _ := s.isBlockedEither(ctx, in.SenderID, mid); blocked {
+				return domain.Message{}, ErrForbidden
+			}
 		}
-		if blocked, _ := s.isBlockedEither(ctx, in.SenderID, mid); blocked {
-			return domain.Message{}, ErrForbidden
+	}
+
+	mentions := uniqueStrings(in.MentionedUserIDs)
+	if len(mentions) > 0 {
+		memberSet := map[string]struct{}{}
+		for _, mid := range members {
+			memberSet[mid] = struct{}{}
+		}
+		for _, mid := range mentions {
+			if _, ok := memberSet[mid]; !ok {
+				return domain.Message{}, ErrValidation
+			}
 		}
 	}
 
@@ -232,20 +266,21 @@ func (s *ChatService) Send(ctx context.Context, in SendInput) (domain.Message, e
 		expiresAt = &t
 	}
 	msg := domain.Message{
-		ID:              uuid.NewString(),
-		ConversationID:  in.ConversationID,
-		SenderID:        in.SenderID,
-		SenderDeviceID:  devicePtr,
-		ClientMessageID: &clientID,
-		Body:            body,
-		Envelope:        in.Envelope,
-		ReplyToID:       in.ReplyToID,
-		ForwardedFromID: in.ForwardedFromID,
-		MediaID:         in.MediaID,
-		MessageType:     msgType,
-		ViewOnce:        in.ViewOnce,
-		ExpiresAt:       expiresAt,
-		CreatedAt:       time.Now().UTC(),
+		ID:               uuid.NewString(),
+		ConversationID:   in.ConversationID,
+		SenderID:         in.SenderID,
+		SenderDeviceID:   devicePtr,
+		ClientMessageID:  &clientID,
+		Body:             body,
+		Envelope:         in.Envelope,
+		ReplyToID:        in.ReplyToID,
+		ForwardedFromID:  in.ForwardedFromID,
+		MediaID:          in.MediaID,
+		MessageType:      msgType,
+		ViewOnce:         in.ViewOnce,
+		ExpiresAt:        expiresAt,
+		MentionedUserIDs: mentions,
+		CreatedAt:        time.Now().UTC(),
 	}
 	msg, err = s.chat.InsertMessage(ctx, msg)
 	if err != nil {
@@ -606,4 +641,24 @@ func (s *ChatService) isBlockedEither(ctx context.Context, a, b string) (bool, e
 		}
 	}
 	return false, nil
+}
+
+func uniqueStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
 }

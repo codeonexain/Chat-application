@@ -93,6 +93,7 @@ func (r *ChatRepo) MemberIDs(ctx context.Context, conversationID string) ([]stri
 func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchived bool) ([]domain.Conversation, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT c.id, c.type, c.title, COALESCE(c.description, ''), c.created_at, c.updated_at,
+			COALESCE(c.e2ee_required, false), COALESCE(c.join_approval_required, false),
 			COALESCE((
 				SELECT m.body FROM messages m
 				LEFT JOIN message_hides h ON h.message_id = m.id AND h.user_id = $1
@@ -142,6 +143,7 @@ func (r *ChatRepo) ListForUser(ctx context.Context, userID string, includeArchiv
 		var c domain.Conversation
 		var typ string
 		if err := rows.Scan(&c.ID, &typ, &c.Title, &c.Description, &c.CreatedAt, &c.UpdatedAt,
+			&c.E2EERequired, &c.JoinApprovalRequired,
 			&c.LastMessage, &c.LastSeq, &c.UnreadCount, &c.PeerUserID, &c.PeerName,
 			&c.MutedUntil, &c.ArchivedAt, &c.PinnedAt, &c.MemberRole); err != nil {
 			return nil, err
@@ -179,15 +181,19 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 	if m.MessageType == "" {
 		m.MessageType = "text"
 	}
+	mentions := m.MentionedUserIDs
+	if mentions == nil {
+		mentions = []string{}
+	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO messages (
 			id, conversation_id, sender_id, sender_device_id, client_message_id,
 			seq, body, envelope, reply_to_id, forwarded_from_id, created_at, message_type, media_id,
-			expires_at, view_once
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			expires_at, view_once, mentioned_user_ids
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 	`, m.ID, m.ConversationID, m.SenderID, m.SenderDeviceID, m.ClientMessageID,
 		m.Seq, m.Body, m.Envelope, m.ReplyToID, m.ForwardedFromID, m.CreatedAt, m.MessageType, m.MediaID,
-		m.ExpiresAt, m.ViewOnce)
+		m.ExpiresAt, m.ViewOnce, mentions)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -200,7 +206,8 @@ func (r *ChatRepo) InsertMessage(ctx context.Context, m domain.Message) (domain.
 const messageSelectCols = `
 	m.id, m.conversation_id, m.sender_id, m.sender_device_id, m.client_message_id, m.seq, m.body,
 	m.envelope, m.reply_to_id, m.forwarded_from_id, m.edited_at, m.deleted_for_everyone_at, m.created_at,
-	COALESCE(m.message_type, 'text'), m.media_id, m.expires_at, COALESCE(m.view_once, false)
+	COALESCE(m.message_type, 'text'), m.media_id, m.expires_at, COALESCE(m.view_once, false),
+	COALESCE(m.mentioned_user_ids, '{}'::uuid[])
 `
 
 func (r *ChatRepo) ByClientID(ctx context.Context, deviceID, clientMessageID string) (domain.Message, error) {
@@ -409,7 +416,7 @@ func (r *ChatRepo) scanMessage(ctx context.Context, q string, args ...any) (doma
 	err := r.db.QueryRow(ctx, q, args...).Scan(
 		&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
 		&m.Envelope, &m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
-		&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce,
+		&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce, &m.MentionedUserIDs,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Message{}, ErrNotFound
@@ -427,7 +434,7 @@ func scanMessages(rows pgx.Rows) ([]domain.Message, error) {
 		if err := rows.Scan(
 			&m.ID, &m.ConversationID, &m.SenderID, &m.SenderDeviceID, &m.ClientMessageID, &m.Seq, &m.Body,
 			&m.Envelope, &m.ReplyToID, &m.ForwardedFromID, &m.EditedAt, &m.DeletedForEveryoneAt, &m.CreatedAt,
-			&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce,
+			&m.MessageType, &m.MediaID, &m.ExpiresAt, &m.ViewOnce, &m.MentionedUserIDs,
 		); err != nil {
 			return nil, err
 		}

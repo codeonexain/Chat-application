@@ -149,7 +149,8 @@ func main() {
 		WithPolls(pollRepo).
 		WithMedia(mediaRepo).
 		WithBus(bus).
-		WithGroups(groupRepo)
+		WithGroups(groupRepo).
+		WithE2EEKeys(e2eeRepo)
 	publicBase := getenvPublicBase(cfg.HTTPAddr)
 	mediaSvc := service.NewMediaService(mediaRepo, chatSvc, store, publicBase, logger)
 	pushSvc := service.NewPushService(pushRepo, logger)

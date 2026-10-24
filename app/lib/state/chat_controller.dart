@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/app_user.dart';
 import '../models/chat_message.dart';
@@ -159,22 +160,99 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<ChatMessage> _maybeDecrypt(ChatMessage msg) async {
-    if (msg.mine || msg.body.isNotEmpty || msg.envelopeB64 == null) {
+    if (msg.envelopeB64 == null) {
+      if (msg.mediaId != null &&
+          msg.localMediaPath == null &&
+          (msg.messageType == 'media' || msg.messageType == 'voice')) {
+        return _hydratePlainMedia(msg);
+      }
       return msg;
     }
-    if (!_e2ee.ready) return msg;
+    if (msg.body.isNotEmpty && msg.localMediaPath != null) {
+      return msg;
+    }
+    if (!_e2ee.ready) {
+      return msg.copyWith(body: msg.body.isEmpty ? 'Encrypted message' : msg.body);
+    }
     try {
-      final plain = await _e2ee.decryptEnvelope(
+      final envBytes = base64Decode(msg.envelopeB64!);
+      final result = await _e2ee.decryptEnvelopeFull(
         senderUserId: msg.senderId,
-        envelopeBytes: base64Decode(msg.envelopeB64!),
+        envelopeBytes: envBytes,
+        messageId: msg.id,
       );
-      if (plain != null) {
-        return msg.copyWith(body: plain);
+      if (result == null) {
+        return msg.copyWith(body: 'Encrypted message');
       }
+      var out = msg.copyWith(
+        body: result.body,
+        mediaContentType: result.mediaContentType,
+      );
+      if (msg.mediaId != null && result.hasMediaKeys) {
+        out = await _hydrateEncryptedMedia(
+          out,
+          keyB64: result.mediaKey!,
+          nonceB64: result.mediaNonce!,
+          contentType: result.mediaContentType ?? 'application/octet-stream',
+        );
+      } else if (msg.mediaId != null && out.localMediaPath == null) {
+        out = await _hydratePlainMedia(out);
+      }
+      return out;
     } catch (e) {
       debugPrint('decrypt message ${msg.id}: $e');
     }
-    return msg.copyWith(body: '🔒 Encrypted message');
+    return msg.copyWith(body: 'Encrypted message');
+  }
+
+  Future<ChatMessage> _hydratePlainMedia(ChatMessage msg) async {
+    final id = msg.mediaId;
+    if (id == null) return msg;
+    try {
+      final bytes = await _api.downloadMediaBytes(id);
+      final path = await _writeMediaTemp(msg.id, bytes);
+      return msg.copyWith(
+        localMediaPath: path,
+        mediaContentType: msg.mediaContentType ?? 'application/octet-stream',
+      );
+    } catch (e) {
+      debugPrint('plain media download ${msg.id}: $e');
+      return msg;
+    }
+  }
+
+  Future<ChatMessage> _hydrateEncryptedMedia(
+    ChatMessage msg, {
+    required String keyB64,
+    required String nonceB64,
+    required String contentType,
+  }) async {
+    final id = msg.mediaId;
+    if (id == null) return msg;
+    try {
+      final cipher = await _api.downloadMediaBytes(id);
+      final plain = _e2ee.openMedia(
+        Uint8List.fromList(cipher),
+        keyB64,
+        nonceB64,
+      );
+      if (plain == null) return msg;
+      final path = await _writeMediaTemp(msg.id, plain);
+      return msg.copyWith(
+        localMediaPath: path,
+        mediaContentType: contentType,
+      );
+    } catch (e) {
+      debugPrint('encrypted media ${msg.id}: $e');
+      return msg;
+    }
+  }
+
+  Future<String> _writeMediaTemp(String messageId, List<int> bytes) async {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/relay-media-$messageId.bin');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
   }
 
   Future<List<ChatMessage>> _decryptAll(List<ChatMessage> msgs) async {
@@ -301,7 +379,11 @@ class ChatController extends ChangeNotifier {
     });
   }
 
-  Future<void> send(String userId, String body) async {
+  Future<void> send(
+    String userId,
+    String body, {
+    List<String>? mentionedUserIds,
+  }) async {
     final conversationId = activeConversationId;
     if (conversationId == null) return;
     busy = true;
@@ -311,14 +393,41 @@ class ChatController extends ChangeNotifier {
     try {
       String? envelopeB64;
       var sendBody = body;
-      final peer = _peerUserIdForActive();
-      if (e2eeEnabled && _e2ee.ready && peer != null) {
+      Conversation? conv;
+      for (final c in conversations) {
+        if (c.id == conversationId) {
+          conv = c;
+          break;
+        }
+      }
+      final requireE2ee = conv?.e2eeRequired == true || e2eeEnabled;
+      if (requireE2ee && _e2ee.ready) {
         try {
-          final env = await _e2ee.encryptForUser(peer, body);
+          late final List<int> env;
+          if (conv?.type == 'group') {
+            final members = await _api.listMemberIds(conversationId);
+            env = await _e2ee.encryptForGroup(
+              conversationId: conversationId,
+              memberIds: members,
+              plaintext: body,
+            );
+          } else {
+            final peer = (conv != null && conv.peerUserId.isNotEmpty)
+                ? conv.peerUserId
+                : _peerUserIdForActive();
+            if (peer == null) throw StateError('no peer');
+            env = await _e2ee.encryptForUser(peer, body);
+          }
           envelopeB64 = base64Encode(env);
-          sendBody = ''; // server stores ciphertext only
+          sendBody = '';
         } catch (e) {
           debugPrint('e2ee encrypt fallback to plaintext: $e');
+          if (conv?.e2eeRequired == true) {
+            error = 'Encryption failed — peer may not have keys yet';
+            busy = false;
+            notifyListeners();
+            return;
+          }
         }
       }
       final msg = await _api.send(
@@ -327,9 +436,13 @@ class ChatController extends ChangeNotifier {
         myUserId: userId,
         replyToId: replyId,
         envelopeB64: envelopeB64,
+        mentionedUserIds: mentionedUserIds,
       );
-      // Show local plaintext for sender even when body was cleared.
-      final local = msg.copyWith(body: body);
+      await _e2ee.rememberPlaintext(msg.id, body);
+      final local = msg.copyWith(
+        body: body,
+        mentionedUserIds: mentionedUserIds,
+      );
       if (!activeMessages.any((m) => m.id == local.id)) {
         activeMessages = [...activeMessages, local];
       }
@@ -340,6 +453,44 @@ class ChatController extends ChangeNotifier {
     } finally {
       busy = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> setConversationE2ee(bool required) async {
+    final id = activeConversationId;
+    if (id == null) return;
+    try {
+      await _api.setConversationE2ee(id, required);
+      conversations = conversations
+          .map((c) => c.id == id ? c.copyWith(e2eeRequired: required) : c)
+          .toList(growable: false);
+      error = null;
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    notifyListeners();
+  }
+
+  Future<void> uploadE2eeBackup(String passphrase) async {
+    try {
+      await _e2ee.uploadEncryptedBackup(passphrase: passphrase);
+      error = null;
+    } catch (e) {
+      error = 'Backup failed: $e';
+    }
+    notifyListeners();
+  }
+
+  Future<bool> restoreE2eeBackup(String passphrase) async {
+    try {
+      final ok = await _e2ee.restoreEncryptedBackup(passphrase: passphrase);
+      error = ok ? null : 'Wrong passphrase or empty backup';
+      notifyListeners();
+      return ok;
+    } catch (e) {
+      error = 'Restore failed: $e';
+      notifyListeners();
+      return false;
     }
   }
 
@@ -515,18 +666,67 @@ class ChatController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final mediaId = await _api.uploadLocalFile(file, contentType);
+      final label = caption.isEmpty
+          ? (voice ? 'Voice note' : file.path.split(Platform.pathSeparator).last)
+          : caption;
+      var uploadType = contentType;
+      var bytes = await file.readAsBytes();
+      String? mediaKey;
+      String? mediaNonce;
+      if (e2eeEnabled && _e2ee.ready) {
+        final sealed = _e2ee.sealMedia(Uint8List.fromList(bytes));
+        bytes = sealed.ciphertext;
+        mediaKey = sealed.keyB64;
+        mediaNonce = sealed.nonceB64;
+        uploadType = 'application/octet-stream';
+      }
+      // Write temp encrypted file for upload helper.
+      final tmp = File('${file.path}.relay-enc');
+      await tmp.writeAsBytes(bytes, flush: true);
+      final mediaId = await _api.uploadLocalFile(tmp, uploadType);
+      try {
+        await tmp.delete();
+      } catch (_) {}
+
+      String? envelopeB64;
+      var sendBody = label;
+      final peer = _peerUserIdForActive();
+      if (e2eeEnabled && _e2ee.ready && peer != null) {
+        try {
+          final env = await _e2ee.encryptForUser(
+            peer,
+            label,
+          );
+          // Re-pack with media key material.
+          final map = jsonDecode(utf8.decode(env)) as Map<String, dynamic>;
+          if (mediaKey != null) {
+            map['media'] = {
+              'key': mediaKey,
+              'nonce': mediaNonce,
+              'content_type': contentType,
+            };
+          }
+          envelopeB64 =
+              base64Encode(utf8.encode(jsonEncode(map)));
+          sendBody = '';
+        } catch (e) {
+          debugPrint('media e2ee envelope failed: $e');
+        }
+      }
       final msg = await _api.send(
         conversationId: conversationId,
-        body: caption.isEmpty ? (voice ? 'Voice note' : file.path.split(Platform.pathSeparator).last) : caption,
+        body: sendBody,
         myUserId: userId,
         mediaId: mediaId,
         messageType: voice ? 'voice' : 'media',
         replyToId: replyTo?.id,
+        envelopeB64: envelopeB64,
       );
       replyTo = null;
-      if (!activeMessages.any((m) => m.id == msg.id)) {
-        activeMessages = [...activeMessages, msg];
+      await _e2ee.rememberPlaintext(msg.id, label);
+      final local = msg.copyWith(body: label);
+      if (!activeMessages.any((m) => m.id == local.id)) {
+        activeMessages = [...activeMessages, local];
       }
       conversations = await _api.listConversations();
       error = null;

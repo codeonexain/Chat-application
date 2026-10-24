@@ -60,10 +60,21 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text.trim().isEmpty) return;
     final auth = context.read<AuthController>();
     final chat = context.read<ChatController>();
+    List<String>? mentions;
+    if (widget.conversation.isGroup) {
+      try {
+        final members = await chat.api.listMembers(widget.conversation.id);
+        mentions = members
+            .where((m) => text.contains('@${m.userId}'))
+            .map((m) => m.userId)
+            .toList();
+        if (mentions.isEmpty) mentions = null;
+      } catch (_) {}
+    }
     _composer.clear();
     setState(() => _showEmoji = false);
     chat.sendTyping(false);
-    await chat.send(auth.user!.id, text);
+    await chat.send(auth.user!.id, text, mentionedUserIds: mentions);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     if (_scroll.hasClients) {
       _scroll.animateTo(
@@ -72,6 +83,32 @@ class _ChatScreenState extends State<ChatScreen> {
         curve: Curves.easeOut,
       );
     }
+  }
+
+  Future<void> _pickMention() async {
+    if (!widget.conversation.isGroup) return;
+    final chat = context.read<ChatController>();
+    final members = await chat.api.listMembers(widget.conversation.id);
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => ListView(
+        children: members
+            .map(
+              (m) => ListTile(
+                title: Text(m.userId),
+                subtitle: Text(m.role),
+                onTap: () => Navigator.pop(ctx, m.userId),
+              ),
+            )
+            .toList(),
+      ),
+    );
+    if (picked == null) return;
+    final cur = _composer.text;
+    final insert = '@$picked ';
+    _composer.text = cur.isEmpty ? insert : '$cur$insert';
+    _composer.selection = TextSelection.collapsed(offset: _composer.text.length);
   }
 
   Future<void> _onMessageLongPress(ChatMessage message) async {
@@ -550,6 +587,15 @@ class _ChatScreenState extends State<ChatScreen> {
                               color: AppColors.mute,
                             ),
                           ),
+                          if (widget.conversation.isGroup)
+                            IconButton(
+                              tooltip: 'Mention',
+                              onPressed: _pickMention,
+                              icon: const Icon(
+                                Icons.alternate_email,
+                                color: AppColors.mute,
+                              ),
+                            ),
                           Expanded(
                             child: TextField(
                               controller: _composer,

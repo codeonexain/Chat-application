@@ -109,12 +109,79 @@ func handlePresence(chat *service.ChatService) http.HandlerFunc {
 
 func handleListMembers(chat *service.ChatService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ids, err := chat.ListMembers(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
+		members, err := chat.ListMembers(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"member_ids": ids})
+		ids := make([]string, 0, len(members))
+		for _, m := range members {
+			ids = append(ids, m.UserID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"members":    members,
+			"member_ids": ids, // backward-compatible
+		})
+	}
+}
+
+func handlePatchGroup(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Title                *string `json:"title"`
+			Description          *string `json:"description"`
+			JoinApprovalRequired *bool   `json:"join_approval_required"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		err := chat.UpdateGroup(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), repository.GroupSettingsPatch{
+			Title:                req.Title,
+			Description:          req.Description,
+			JoinApprovalRequired: req.JoinApprovalRequired,
+		})
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleSetMemberRole(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Role string `json:"role"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		err := chat.SetMemberRole(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), chi.URLParam(r, "userId"), req.Role)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleTransferOwner(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			UserID string `json:"user_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UserID == "" {
+			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
+			return
+		}
+		err := chat.TransferOwner(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.UserID)
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
@@ -374,12 +441,44 @@ func handleCallICE(sc *service.StatusCallService) http.HandlerFunc {
 
 func handleInviteCreate(chat *service.ChatService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		inv, err := chat.CreateInviteLink(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
+		var req struct {
+			ExpiresAt        *time.Time `json:"expires_at"`
+			MaxUses          *int       `json:"max_uses"`
+			RequiresApproval bool       `json:"requires_approval"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		inv, err := chat.CreateInviteLink(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), repository.InviteCreateOpts{
+			ExpiresAt:        req.ExpiresAt,
+			MaxUses:          req.MaxUses,
+			RequiresApproval: req.RequiresApproval,
+		})
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
 			return
 		}
 		writeJSON(w, http.StatusCreated, inv)
+	}
+}
+
+func handleInviteRevoke(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := chat.RevokeInviteLink(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), chi.URLParam(r, "inviteId"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func handleInviteList(chat *service.ChatService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		list, err := chat.ListInviteLinks(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"))
+		if err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"invites": list})
 	}
 }
 

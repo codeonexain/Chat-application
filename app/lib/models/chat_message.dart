@@ -62,6 +62,9 @@ class ChatMessage {
     this.messageType = 'text',
     this.mediaId,
     this.envelopeB64,
+    this.localMediaPath,
+    this.mediaContentType,
+    this.mentionedUserIds = const [],
   });
 
   final String id;
@@ -84,6 +87,12 @@ class ChatMessage {
   final String? mediaId;
   /// Opaque E2EE envelope (base64) when body is empty server-side.
   final String? envelopeB64;
+  /// Decrypted media written to a local temp path (client-only).
+  final String? localMediaPath;
+  final String? mediaContentType;
+  final List<String> mentionedUserIds;
+
+  bool get isSystem => messageType == 'system';
 
   bool get deletedForEveryone => deletedForEveryoneAt != null;
 
@@ -102,6 +111,9 @@ class ChatMessage {
     List<MessageReaction>? reactions,
     ReplyPreview? replyPreview,
     String? envelopeB64,
+    String? localMediaPath,
+    String? mediaContentType,
+    List<String>? mentionedUserIds,
   }) {
     return ChatMessage(
       id: id,
@@ -124,6 +136,9 @@ class ChatMessage {
       messageType: messageType,
       mediaId: mediaId,
       envelopeB64: envelopeB64 ?? this.envelopeB64,
+      localMediaPath: localMediaPath ?? this.localMediaPath,
+      mediaContentType: mediaContentType ?? this.mediaContentType,
+      mentionedUserIds: mentionedUserIds ?? this.mentionedUserIds,
     );
   }
 
@@ -167,6 +182,11 @@ class ChatMessage {
       messageType: json['message_type'] as String? ?? 'text',
       mediaId: json['media_id'] as String?,
       envelopeB64: envelopeB64,
+      localMediaPath: null,
+      mediaContentType: null,
+      mentionedUserIds: (json['mentioned_user_ids'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
     );
   }
 }

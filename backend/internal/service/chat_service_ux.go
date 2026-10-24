@@ -211,12 +211,70 @@ func toDomainPollOpts(opts []repository.PollOption) []domain.PollOption {
 	return out
 }
 
-func (s *ChatService) ListMembers(ctx context.Context, userID, conversationID string) ([]string, error) {
+func (s *ChatService) ListMembers(ctx context.Context, userID, conversationID string) ([]domain.GroupMember, error) {
 	ok, err := s.chat.IsMember(ctx, conversationID, userID)
 	if err != nil || !ok {
 		return nil, ErrForbidden
 	}
-	return s.chat.MemberIDs(ctx, conversationID)
+	return s.chat.ListMembersWithRoles(ctx, conversationID)
+}
+
+func (s *ChatService) requireGroup(ctx context.Context, conversationID string) error {
+	typ, err := s.chat.ConversationType(ctx, conversationID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if typ != string(domain.ConversationGroup) {
+		return ErrValidation
+	}
+	return nil
+}
+
+func (s *ChatService) requireAdmin(ctx context.Context, conversationID, actorID string) (string, error) {
+	if err := s.requireGroup(ctx, conversationID); err != nil {
+		return "", err
+	}
+	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
+	if err != nil || (role != "owner" && role != "admin") {
+		return "", ErrForbidden
+	}
+	return role, nil
+}
+
+func (s *ChatService) emitGroupSystem(ctx context.Context, conversationID, actorID, kind string, payload map[string]any) {
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["kind"] = kind
+	body, _ := json.Marshal(payload)
+	msg, err := s.Send(ctx, SendInput{
+		ConversationID:  conversationID,
+		SenderID:        actorID,
+		ClientMessageID: uuid.NewString(), // column is UUID
+		Body:            string(body),
+		MessageType:     "system",
+	})
+	if err != nil {
+		return
+	}
+	_ = s.chat.InsertConversationEvent(ctx, conversationID, msg.Seq, kind, body)
+	members, _ := s.chat.MemberIDs(ctx, conversationID)
+	raw, _ := json.Marshal(map[string]any{
+		"conversation_id": conversationID,
+		"kind":            kind,
+		"payload":         payload,
+		"seq":             msg.Seq,
+	})
+	_ = s.hub.SendToUsers(members, realtime.Envelope{Type: "group.system", Payload: raw})
+}
+
+func (s *ChatService) fanoutGroupMember(ctx context.Context, conversationID, eventType, userID string) {
+	members, _ := s.chat.MemberIDs(ctx, conversationID)
+	raw, _ := json.Marshal(map[string]any{
+		"conversation_id": conversationID,
+		"user_id":         userID,
+	})
+	_ = s.hub.SendToUsers(members, realtime.Envelope{Type: eventType, Payload: raw})
 }
 
 func (s *ChatService) CreateGroup(ctx context.Context, creatorID, title string, memberIDs []string) (domain.Conversation, error) {
@@ -226,10 +284,21 @@ func (s *ChatService) CreateGroup(ctx context.Context, creatorID, title string, 
 	if len(memberIDs) > 512 {
 		return domain.Conversation{}, ErrValidation
 	}
+	for _, mid := range memberIDs {
+		if mid == creatorID {
+			continue
+		}
+		if blocked, _ := s.isBlockedEither(ctx, creatorID, mid); blocked {
+			return domain.Conversation{}, ErrForbidden
+		}
+	}
 	id := uuid.NewString()
 	if err := s.chat.CreateGroup(ctx, id, creatorID, title, memberIDs); err != nil {
 		return domain.Conversation{}, err
 	}
+	s.emitGroupSystem(ctx, id, creatorID, "group_created", map[string]any{
+		"title": title,
+	})
 	list, err := s.chat.ListForUser(ctx, creatorID, true)
 	if err != nil {
 		return domain.Conversation{ID: id, Type: domain.ConversationGroup, Title: title}, nil
@@ -242,22 +311,59 @@ func (s *ChatService) CreateGroup(ctx context.Context, creatorID, title string, 
 	return domain.Conversation{ID: id, Type: domain.ConversationGroup, Title: title}, nil
 }
 
+func (s *ChatService) UpdateGroup(ctx context.Context, actorID, conversationID string, p repository.GroupSettingsPatch) error {
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return err
+	}
+	if p.Title != nil && strings.TrimSpace(*p.Title) == "" {
+		return ErrValidation
+	}
+	if err := s.chat.PatchGroupSettings(ctx, conversationID, p); err != nil {
+		return err
+	}
+	payload := map[string]any{}
+	if p.Title != nil {
+		payload["title"] = *p.Title
+		s.emitGroupSystem(ctx, conversationID, actorID, "group_renamed", payload)
+	}
+	if p.Description != nil {
+		s.emitGroupSystem(ctx, conversationID, actorID, "group_description", map[string]any{
+			"description": *p.Description,
+		})
+	}
+	if p.JoinApprovalRequired != nil {
+		s.emitGroupSystem(ctx, conversationID, actorID, "join_approval_changed", map[string]any{
+			"join_approval_required": *p.JoinApprovalRequired,
+		})
+	}
+	return nil
+}
+
 func (s *ChatService) AddGroupMember(ctx context.Context, actorID, conversationID, userID string) error {
-	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
-	if err != nil || (role != "owner" && role != "admin") {
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return err
+	}
+	if blocked, _ := s.isBlockedEither(ctx, actorID, userID); blocked {
 		return ErrForbidden
+	}
+	n, _ := s.chat.MemberCount(ctx, conversationID)
+	if n >= 512 {
+		return ErrValidation
 	}
 	if err := s.chat.AddMember(ctx, conversationID, userID, "member"); err != nil {
 		return err
 	}
-	_, _ = s.Send(ctx, SendInput{
-		ConversationID: conversationID, SenderID: actorID,
-		ClientMessageID: "sys-join-" + uuid.NewString(), Body: userID + " joined", MessageType: "system",
+	s.emitGroupSystem(ctx, conversationID, actorID, "member_joined", map[string]any{
+		"user_id": userID,
 	})
+	s.fanoutGroupMember(ctx, conversationID, "group.member_added", userID)
 	return nil
 }
 
 func (s *ChatService) RemoveGroupMember(ctx context.Context, actorID, conversationID, userID string) error {
+	if err := s.requireGroup(ctx, conversationID); err != nil {
+		return err
+	}
 	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
 	if err != nil {
 		return ErrForbidden
@@ -265,25 +371,120 @@ func (s *ChatService) RemoveGroupMember(ctx context.Context, actorID, conversati
 	if actorID != userID && role != "owner" && role != "admin" {
 		return ErrForbidden
 	}
+	targetRole, err := s.chat.MemberRole(ctx, conversationID, userID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if targetRole == "owner" {
+		owners, _ := s.chat.CountOwners(ctx, conversationID)
+		if owners <= 1 {
+			return ErrForbidden
+		}
+	}
+	if role == "admin" && targetRole == "owner" {
+		return ErrForbidden
+	}
+	kind := "member_left"
+	if actorID != userID {
+		kind = "member_removed"
+	}
+	// Emit while actor is still a member (self-leave would fail Send otherwise).
+	s.emitGroupSystem(ctx, conversationID, actorID, kind, map[string]any{
+		"user_id": userID,
+	})
 	if err := s.chat.RemoveMember(ctx, conversationID, userID); err != nil {
 		return err
 	}
-	_, _ = s.Send(ctx, SendInput{
-		ConversationID: conversationID, SenderID: actorID,
-		ClientMessageID: "sys-leave-" + uuid.NewString(), Body: userID + " left", MessageType: "system",
+	s.fanoutGroupMember(ctx, conversationID, "group.member_removed", userID)
+	return nil
+}
+
+func (s *ChatService) SetMemberRole(ctx context.Context, actorID, conversationID, userID, newRole string) error {
+	actorRole, err := s.requireAdmin(ctx, conversationID, actorID)
+	if err != nil {
+		return err
+	}
+	if newRole != "admin" && newRole != "member" {
+		return ErrValidation
+	}
+	targetRole, err := s.chat.MemberRole(ctx, conversationID, userID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if targetRole == "owner" {
+		return ErrForbidden
+	}
+	if newRole == "admin" && actorRole != "owner" {
+		return ErrForbidden
+	}
+	if err := s.chat.SetMemberRole(ctx, conversationID, userID, newRole); err != nil {
+		return err
+	}
+	s.emitGroupSystem(ctx, conversationID, actorID, "member_role", map[string]any{
+		"user_id": userID,
+		"role":    newRole,
 	})
 	return nil
 }
 
-func (s *ChatService) CreateInviteLink(ctx context.Context, actorID, conversationID string) (repository.GroupInvite, error) {
+func (s *ChatService) TransferOwner(ctx context.Context, actorID, conversationID, newOwnerID string) error {
+	if err := s.requireGroup(ctx, conversationID); err != nil {
+		return err
+	}
+	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
+	if err != nil || role != "owner" {
+		return ErrForbidden
+	}
+	if _, err := s.chat.MemberRole(ctx, conversationID, newOwnerID); err != nil {
+		return ErrNotFound
+	}
+	if err := s.chat.TransferOwner(ctx, conversationID, actorID, newOwnerID); err != nil {
+		return err
+	}
+	s.emitGroupSystem(ctx, conversationID, actorID, "owner_transferred", map[string]any{
+		"from_user_id": actorID,
+		"to_user_id":   newOwnerID,
+	})
+	return nil
+}
+
+func (s *ChatService) CreateInviteLink(ctx context.Context, actorID, conversationID string, opts repository.InviteCreateOpts) (repository.GroupInvite, error) {
 	if s.groups == nil {
 		return repository.GroupInvite{}, ErrUnavailable
 	}
-	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
-	if err != nil || (role != "owner" && role != "admin") {
-		return repository.GroupInvite{}, ErrForbidden
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return repository.GroupInvite{}, err
 	}
-	return s.groups.CreateInvite(ctx, conversationID, actorID, nil, nil)
+	return s.groups.CreateInvite(ctx, conversationID, actorID, opts)
+}
+
+func (s *ChatService) RevokeInviteLink(ctx context.Context, actorID, conversationID, inviteID string) error {
+	if s.groups == nil {
+		return ErrUnavailable
+	}
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return err
+	}
+	if err := s.groups.RevokeInvite(ctx, conversationID, inviteID); err != nil {
+		if err == repository.ErrNotFound {
+			return ErrNotFound
+		}
+		return err
+	}
+	s.emitGroupSystem(ctx, conversationID, actorID, "invite_revoked", map[string]any{
+		"invite_id": inviteID,
+	})
+	return nil
+}
+
+func (s *ChatService) ListInviteLinks(ctx context.Context, actorID, conversationID string) ([]repository.GroupInvite, error) {
+	if s.groups == nil {
+		return nil, ErrUnavailable
+	}
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return nil, err
+	}
+	return s.groups.ListInvites(ctx, conversationID)
 }
 
 func (s *ChatService) JoinViaInvite(ctx context.Context, userID, token string) (string, string, error) {
@@ -300,9 +501,27 @@ func (s *ChatService) JoinViaInvite(ctx context.Context, userID, token string) (
 	if pending {
 		return convID, "pending", nil
 	}
+	members, _ := s.chat.MemberIDs(ctx, convID)
+	for _, mid := range members {
+		if blocked, _ := s.isBlockedEither(ctx, userID, mid); blocked {
+			return "", "", ErrForbidden
+		}
+	}
+	n, _ := s.chat.MemberCount(ctx, convID)
+	if n >= 512 {
+		return "", "", ErrValidation
+	}
 	if err := s.chat.AddMember(ctx, convID, userID, "member"); err != nil {
 		return "", "", err
 	}
+	actor := userID
+	if len(members) > 0 {
+		actor = members[0]
+	}
+	s.emitGroupSystem(ctx, convID, actor, "member_joined", map[string]any{
+		"user_id": userID,
+	})
+	s.fanoutGroupMember(ctx, convID, "group.member_added", userID)
 	return convID, "joined", nil
 }
 
@@ -310,9 +529,8 @@ func (s *ChatService) ListJoinRequests(ctx context.Context, actorID, conversatio
 	if s.groups == nil {
 		return nil, ErrUnavailable
 	}
-	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
-	if err != nil || (role != "owner" && role != "admin") {
-		return nil, ErrForbidden
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return nil, err
 	}
 	return s.groups.ListJoinRequests(ctx, conversationID)
 }
@@ -321,9 +539,8 @@ func (s *ChatService) ResolveJoinRequest(ctx context.Context, actorID, conversat
 	if s.groups == nil {
 		return ErrUnavailable
 	}
-	role, err := s.chat.MemberRole(ctx, conversationID, actorID)
-	if err != nil || (role != "owner" && role != "admin") {
-		return ErrForbidden
+	if _, err := s.requireAdmin(ctx, conversationID, actorID); err != nil {
+		return err
 	}
 	status := "rejected"
 	if approve {
@@ -332,8 +549,18 @@ func (s *ChatService) ResolveJoinRequest(ctx context.Context, actorID, conversat
 	if err := s.groups.SetJoinRequest(ctx, conversationID, userID, status); err != nil {
 		return ErrNotFound
 	}
-	if approve {
-		return s.chat.AddMember(ctx, conversationID, userID, "member")
+	if !approve {
+		return nil
 	}
+	if blocked, _ := s.isBlockedEither(ctx, actorID, userID); blocked {
+		return ErrForbidden
+	}
+	if err := s.chat.AddMember(ctx, conversationID, userID, "member"); err != nil {
+		return err
+	}
+	s.emitGroupSystem(ctx, conversationID, actorID, "join_approved", map[string]any{
+		"user_id": userID,
+	})
+	s.fanoutGroupMember(ctx, conversationID, "group.member_added", userID)
 	return nil
 }

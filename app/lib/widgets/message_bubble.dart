@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -16,8 +19,69 @@ class MessageBubble extends StatelessWidget {
   final bool mine;
   final VoidCallback? onLongPress;
 
+  bool get _isImage {
+    final ct = message.mediaContentType ?? '';
+    return ct.startsWith('image/');
+  }
+
+  bool get _hasMedia =>
+      message.localMediaPath != null &&
+      (message.messageType == 'media' || message.messageType == 'voice');
+
+  static String systemLabel(String body) {
+    try {
+      final map = jsonDecode(body) as Map<String, dynamic>;
+      final kind = map['kind'] as String? ?? '';
+      final userId = map['user_id'] as String? ?? '';
+      switch (kind) {
+        case 'group_created':
+          return 'Group created';
+        case 'member_joined':
+        case 'join_approved':
+          return '$userId joined';
+        case 'member_left':
+          return '$userId left';
+        case 'member_removed':
+          return '$userId was removed';
+        case 'member_role':
+          return '$userId is now ${map['role']}';
+        case 'owner_transferred':
+          return 'Ownership transferred';
+        case 'group_renamed':
+          return 'Group renamed to ${map['title']}';
+        case 'group_description':
+          return 'Description updated';
+        case 'join_approval_changed':
+          return map['join_approval_required'] == true
+              ? 'Join approval enabled'
+              : 'Join approval disabled';
+        case 'invite_revoked':
+          return 'Invite link revoked';
+        default:
+          return kind.isEmpty ? body : kind.replaceAll('_', ' ');
+      }
+    } catch (_) {
+      return body;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (message.isSystem) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 24),
+        child: Center(
+          child: Text(
+            systemLabel(message.body),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: AppColors.mute,
+                  fontStyle: FontStyle.italic,
+                ),
+          ),
+        ),
+      );
+    }
     final deleted = message.deletedForEveryone;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -78,15 +142,69 @@ class MessageBubble extends StatelessWidget {
                     ),
                   ),
                 ],
-                Text(
-                  deleted ? 'This message was deleted' : message.body,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: AppColors.ink,
-                        height: 1.35,
-                        fontStyle:
-                            deleted ? FontStyle.italic : FontStyle.normal,
+                if (!deleted && _hasMedia) ...[
+                  if (_isImage)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        File(message.localMediaPath!),
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        errorBuilder: (_, __, ___) => const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(Icons.broken_image_outlined),
+                        ),
                       ),
-                ),
+                    )
+                  else
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          message.messageType == 'voice'
+                              ? Icons.mic_rounded
+                              : Icons.insert_drive_file_outlined,
+                          size: 18,
+                          color: AppColors.signal,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            message.messageType == 'voice'
+                                ? 'Voice note'
+                                : 'Attachment',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (message.body.isNotEmpty) const SizedBox(height: 8),
+                ],
+                if (deleted || message.body.isNotEmpty)
+                  deleted
+                      ? Text(
+                          'This message was deleted',
+                          style:
+                              Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                    color: AppColors.ink,
+                                    height: 1.35,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                        )
+                      : _MentionBody(
+                          text: message.body,
+                          mentionedIds: message.mentionedUserIds,
+                        )
+                else if (!_hasMedia)
+                  Text(
+                    message.mediaId != null
+                        ? 'Media unavailable'
+                        : message.body,
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: AppColors.ink,
+                          height: 1.35,
+                        ),
+                  ),
                 if (message.reactions.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Wrap(
@@ -158,6 +276,46 @@ class MessageBubble extends StatelessWidget {
       map[r.emoji] = (map[r.emoji] ?? 0) + 1;
     }
     return map;
+  }
+}
+
+class _MentionBody extends StatelessWidget {
+  const _MentionBody({required this.text, required this.mentionedIds});
+
+  final String text;
+  final List<String> mentionedIds;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = Theme.of(context).textTheme.bodyLarge?.copyWith(
+          color: AppColors.ink,
+          height: 1.35,
+        );
+    if (mentionedIds.isEmpty || !text.contains('@')) {
+      return Text(text, style: base);
+    }
+    final spans = <TextSpan>[];
+    final re = RegExp(r'(@\S+)');
+    var start = 0;
+    for (final m in re.allMatches(text)) {
+      if (m.start > start) {
+        spans.add(TextSpan(text: text.substring(start, m.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: m.group(0),
+          style: base?.copyWith(
+            color: AppColors.signal,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+      start = m.end;
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start)));
+    }
+    return RichText(text: TextSpan(style: base, children: spans));
   }
 }
 

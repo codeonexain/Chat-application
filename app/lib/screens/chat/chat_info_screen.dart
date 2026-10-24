@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/conversation.dart';
+import '../../models/group_member.dart';
 import '../../services/chat_api.dart';
 import '../../state/auth_controller.dart';
 import '../../state/chat_controller.dart';
@@ -17,29 +19,60 @@ class ChatInfoScreen extends StatefulWidget {
 }
 
 class _ChatInfoScreenState extends State<ChatInfoScreen> {
-  List<String> _members = [];
+  List<GroupMember> _members = [];
+  List<String> _joinRequests = [];
+  List<Map<String, dynamic>> _invites = [];
   final _email = TextEditingController();
+  final _title = TextEditingController();
+  final _description = TextEditingController();
   bool _loading = true;
+  late bool _e2eeRequired;
+  late bool _joinApproval;
+  late String _myRole;
 
   @override
   void initState() {
     super.initState();
+    _e2eeRequired = widget.conversation.e2eeRequired;
+    _joinApproval = widget.conversation.joinApprovalRequired;
+    _myRole = widget.conversation.memberRole;
+    _title.text = widget.conversation.title;
+    _description.text = widget.conversation.description;
     _load();
   }
 
   @override
   void dispose() {
     _email.dispose();
+    _title.dispose();
+    _description.dispose();
     super.dispose();
   }
 
+  bool get _canManage => _myRole == 'owner' || _myRole == 'admin';
+
   Future<void> _load() async {
     setState(() => _loading = true);
+    final api = context.read<ChatApi>();
+    final me = context.read<AuthController>().user?.id;
     try {
-      _members =
-          await context.read<ChatApi>().listMembers(widget.conversation.id);
+      _members = await api.listMembers(widget.conversation.id);
+      if (me != null) {
+        for (final m in _members) {
+          if (m.userId == me) _myRole = m.role;
+        }
+      }
+      if (_canManage && widget.conversation.isGroup) {
+        _joinRequests = await api.listJoinRequests(widget.conversation.id);
+        _invites = await api.listInviteLinks(widget.conversation.id);
+      } else {
+        _joinRequests = [];
+        _invites = [];
+      }
     } catch (_) {
       _members = [];
+      _joinRequests = [];
+      _invites = [];
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -62,11 +95,37 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     await _load();
   }
 
+  Future<void> _saveGroup() async {
+    final chat = context.read<ChatController>();
+    await chat.api.updateGroup(
+      widget.conversation.id,
+      title: _title.text.trim(),
+      description: _description.text.trim(),
+      joinApprovalRequired: _joinApproval,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Group updated')),
+    );
+  }
+
+  Future<void> _createInvite() async {
+    final api = context.read<ChatApi>();
+    final inv = await api.createInviteLink(widget.conversation.id);
+    final token = inv['token'] as String? ?? '';
+    await Clipboard.setData(ClipboardData(text: token));
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(token.isEmpty ? 'Invite created' : 'Token copied')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = context.watch<AuthController>().user?.id;
     final chat = context.read<ChatController>();
-    final isGroup = widget.conversation.type == 'group';
+    final isGroup = widget.conversation.isGroup;
 
     return Scaffold(
       body: AtmosphereBackground(
@@ -91,90 +150,381 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                   ],
                 ),
               ),
-              ListTile(
-                title: const Text('Disappearing messages'),
-                subtitle: const Text('Auto-delete after a timer'),
-                trailing: PopupMenuButton<int>(
-                  onSelected: (s) => chat.setDisappearing(s),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 0, child: Text('Off')),
-                    PopupMenuItem(value: 86400, child: Text('24 hours')),
-                    PopupMenuItem(value: 604800, child: Text('7 days')),
-                    PopupMenuItem(value: 7776000, child: Text('90 days')),
-                  ],
-                  child: const Icon(Icons.timer_outlined),
-                ),
-              ),
-              if (!isGroup && widget.conversation.peerUserId.isNotEmpty)
-                ListTile(
-                  leading: const Icon(Icons.block_outlined),
-                  title: const Text('Block contact'),
-                  onTap: () async {
-                    await chat.api.blockUser(widget.conversation.peerUserId);
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Blocked')),
-                      );
-                    }
-                  },
-                ),
-              const Divider(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: Text(
-                  isGroup ? 'Members' : 'Participants',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              if (_loading)
-                const Expanded(child: Center(child: CircularProgressIndicator()))
-              else
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: _members.length,
-                    itemBuilder: (context, i) {
-                      final id = _members[i];
-                      return ListTile(
-                        leading: const Icon(Icons.person_outline),
-                        title: Text(id == me ? 'You' : id),
-                        trailing: isGroup && id != me
-                            ? IconButton(
-                                icon: const Icon(Icons.remove_circle_outline),
-                                onPressed: () async {
-                                  await chat.api.removeMember(
-                                    widget.conversation.id,
-                                    id,
-                                  );
-                                  await _load();
-                                },
-                              )
-                            : null,
-                      );
-                    },
-                  ),
-                ),
-              if (isGroup)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _email,
-                          decoration: const InputDecoration(
-                            hintText: 'Add by email',
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  children: [
+                    ListTile(
+                      title: const Text('Disappearing messages'),
+                      subtitle: const Text('Auto-delete after a timer'),
+                      trailing: PopupMenuButton<int>(
+                        onSelected: (s) => chat.setDisappearing(s),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 0, child: Text('Off')),
+                          PopupMenuItem(value: 86400, child: Text('24 hours')),
+                          PopupMenuItem(value: 604800, child: Text('7 days')),
+                          PopupMenuItem(
+                            value: 7776000,
+                            child: Text('90 days'),
                           ),
+                        ],
+                        child: const Icon(Icons.timer_outlined),
+                      ),
+                    ),
+                    SwitchListTile(
+                      title: const Text('End-to-end encryption'),
+                      subtitle: Text(
+                        _e2eeRequired
+                            ? 'Required — plaintext sends rejected'
+                            : 'Optional — encrypt when keys available',
+                      ),
+                      value: _e2eeRequired,
+                      onChanged: (v) async {
+                        await chat.setConversationE2ee(v);
+                        if (mounted) setState(() => _e2eeRequired = v);
+                      },
+                    ),
+                    if (isGroup && _canManage) ...[
+                      const Divider(),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Text(
+                          'Group settings',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton(onPressed: _add, child: const Text('Add')),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: TextField(
+                          controller: _title,
+                          decoration: const InputDecoration(labelText: 'Title'),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: TextField(
+                          controller: _description,
+                          decoration:
+                              const InputDecoration(labelText: 'Description'),
+                        ),
+                      ),
+                      SwitchListTile(
+                        title: const Text('Join approval required'),
+                        value: _joinApproval,
+                        onChanged: (v) => setState(() => _joinApproval = v),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: FilledButton(
+                          onPressed: _saveGroup,
+                          child: const Text('Save group'),
+                        ),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.link),
+                        title: const Text('Create invite link'),
+                        onTap: _createInvite,
+                      ),
+                      ..._invites.map((inv) {
+                        final id = inv['id'] as String? ?? '';
+                        final revoked = inv['revoked_at'] != null;
+                        return ListTile(
+                          dense: true,
+                          title: Text(
+                            revoked ? 'Revoked $id' : 'Invite $id',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: revoked
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(Icons.block),
+                                  onPressed: () async {
+                                    await context
+                                        .read<ChatApi>()
+                                        .revokeInviteLink(
+                                          widget.conversation.id,
+                                          id,
+                                        );
+                                    await _load();
+                                  },
+                                ),
+                        );
+                      }),
+                      if (_joinRequests.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          child: Text(
+                            'Join requests',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        ..._joinRequests.map(
+                          (uid) => ListTile(
+                            title: Text(uid),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.check),
+                                  onPressed: () async {
+                                    await context
+                                        .read<ChatApi>()
+                                        .resolveJoinRequest(
+                                          widget.conversation.id,
+                                          uid,
+                                          approve: true,
+                                        );
+                                    await _load();
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () async {
+                                    await context
+                                        .read<ChatApi>()
+                                        .resolveJoinRequest(
+                                          widget.conversation.id,
+                                          uid,
+                                          approve: false,
+                                        );
+                                    await _load();
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ),
+                    ListTile(
+                      leading: const Icon(Icons.backup_outlined),
+                      title: const Text('Upload encrypted key backup'),
+                      subtitle: const Text('Passphrase-wrapped Signal store'),
+                      onTap: () async {
+                        final passphrase = await _askPassphrase(
+                          context,
+                          title: 'Backup passphrase',
+                          confirm: true,
+                        );
+                        if (passphrase == null || passphrase.isEmpty) return;
+                        await chat.uploadE2eeBackup(passphrase);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(chat.error ?? 'Backup uploaded'),
+                          ),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.restore_outlined),
+                      title: const Text('Restore encrypted key backup'),
+                      onTap: () async {
+                        final passphrase = await _askPassphrase(
+                          context,
+                          title: 'Restore passphrase',
+                        );
+                        if (passphrase == null || passphrase.isEmpty) return;
+                        final ok = await chat.restoreE2eeBackup(passphrase);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Backup restored'
+                                  : (chat.error ?? 'Restore failed'),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    if (!isGroup && widget.conversation.peerUserId.isNotEmpty)
+                      ListTile(
+                        leading: const Icon(Icons.block_outlined),
+                        title: const Text('Block contact'),
+                        onTap: () async {
+                          await chat.api
+                              .blockUser(widget.conversation.peerUserId);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Blocked')),
+                          );
+                        },
+                      ),
+                    const Divider(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Text(
+                        isGroup ? 'Members' : 'Participants',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else
+                      ..._members.map((m) {
+                        final mine = m.userId == me;
+                        return ListTile(
+                          leading: const Icon(Icons.person_outline),
+                          title: Text(mine ? 'You' : m.userId),
+                          subtitle: Text(m.role),
+                          trailing: isGroup && _canManage && !mine
+                              ? PopupMenuButton<String>(
+                                  onSelected: (action) async {
+                                    final api = context.read<ChatApi>();
+                                    switch (action) {
+                                      case 'admin':
+                                        await api.setMemberRole(
+                                          widget.conversation.id,
+                                          m.userId,
+                                          'admin',
+                                        );
+                                      case 'member':
+                                        await api.setMemberRole(
+                                          widget.conversation.id,
+                                          m.userId,
+                                          'member',
+                                        );
+                                      case 'owner':
+                                        await api.transferOwner(
+                                          widget.conversation.id,
+                                          m.userId,
+                                        );
+                                      case 'remove':
+                                        await api.removeMember(
+                                          widget.conversation.id,
+                                          m.userId,
+                                        );
+                                    }
+                                    await _load();
+                                  },
+                                  itemBuilder: (_) => [
+                                    if (_myRole == 'owner') ...[
+                                      const PopupMenuItem(
+                                        value: 'admin',
+                                        child: Text('Make admin'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'member',
+                                        child: Text('Make member'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'owner',
+                                        child: Text('Transfer ownership'),
+                                      ),
+                                    ],
+                                    const PopupMenuItem(
+                                      value: 'remove',
+                                      child: Text('Remove'),
+                                    ),
+                                  ],
+                                )
+                              : null,
+                        );
+                      }),
+                    if (isGroup)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _email,
+                                decoration: const InputDecoration(
+                                  hintText: 'Add by email',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: _canManage ? _add : null,
+                              child: const Text('Add'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (isGroup && me != null)
+                      ListTile(
+                        leading: const Icon(Icons.logout),
+                        title: const Text('Leave group'),
+                        onTap: () async {
+                          await chat.api.removeMember(
+                            widget.conversation.id,
+                            me,
+                          );
+                          if (!context.mounted) return;
+                          Navigator.pop(context);
+                        },
+                      ),
+                  ],
                 ),
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<String?> _askPassphrase(
+    BuildContext context, {
+    required String title,
+    bool confirm = false,
+  }) async {
+    final first = TextEditingController();
+    final second = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: first,
+                obscureText: true,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'Passphrase'),
+              ),
+              if (confirm) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: second,
+                  obscureText: true,
+                  decoration:
+                      const InputDecoration(hintText: 'Confirm passphrase'),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (confirm && first.text != second.text) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Passphrases do not match')),
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, first.text);
+              },
+              child: const Text('Continue'),
+            ),
+          ],
+        );
+      },
+    );
+    first.dispose();
+    second.dispose();
+    return result;
   }
 }

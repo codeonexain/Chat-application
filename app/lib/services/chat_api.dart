@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/chat_message.dart';
 import '../models/conversation.dart';
+import '../models/group_member.dart';
 import 'api_client.dart';
 
 class ChatApi {
@@ -35,11 +36,21 @@ class ChatApi {
     return Conversation.fromJson(res);
   }
 
-  Future<List<String>> listMembers(String conversationId) async {
+  Future<List<GroupMember>> listMembers(String conversationId) async {
     final res = await _api.get('/v1/conversations/$conversationId/members');
-    return (res['member_ids'] as List<dynamic>? ?? [])
-        .map((e) => e.toString())
+    final members = (res['members'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>()
+        .map(GroupMember.fromJson)
         .toList();
+    if (members.isNotEmpty) return members;
+    return (res['member_ids'] as List<dynamic>? ?? [])
+        .map((e) => GroupMember(userId: e.toString(), role: 'member'))
+        .toList();
+  }
+
+  Future<List<String>> listMemberIds(String conversationId) async {
+    final members = await listMembers(conversationId);
+    return members.map((m) => m.userId).toList();
   }
 
   Future<void> addMember(String conversationId, String userId) async {
@@ -48,6 +59,86 @@ class ChatApi {
 
   Future<void> removeMember(String conversationId, String userId) async {
     await _api.delete('/v1/conversations/$conversationId/members/$userId');
+  }
+
+  Future<void> setMemberRole(
+    String conversationId,
+    String userId,
+    String role,
+  ) async {
+    await _api.post('/v1/conversations/$conversationId/members/$userId/role', {
+      'role': role,
+    });
+  }
+
+  Future<void> transferOwner(String conversationId, String userId) async {
+    await _api.post('/v1/conversations/$conversationId/transfer-owner', {
+      'user_id': userId,
+    });
+  }
+
+  Future<void> updateGroup(
+    String conversationId, {
+    String? title,
+    String? description,
+    bool? joinApprovalRequired,
+  }) async {
+    await _api.patch('/v1/conversations/$conversationId/group', {
+      if (title != null) 'title': title,
+      if (description != null) 'description': description,
+      if (joinApprovalRequired != null)
+        'join_approval_required': joinApprovalRequired,
+    });
+  }
+
+  Future<Map<String, dynamic>> createInviteLink(
+    String conversationId, {
+    DateTime? expiresAt,
+    int? maxUses,
+    bool requiresApproval = false,
+  }) async {
+    return _api.post('/v1/conversations/$conversationId/invite-links', {
+      if (expiresAt != null) 'expires_at': expiresAt.toUtc().toIso8601String(),
+      if (maxUses != null) 'max_uses': maxUses,
+      'requires_approval': requiresApproval,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listInviteLinks(
+    String conversationId,
+  ) async {
+    final res = await _api.get('/v1/conversations/$conversationId/invite-links');
+    return (res['invites'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<void> revokeInviteLink(String conversationId, String inviteId) async {
+    await _api.delete(
+      '/v1/conversations/$conversationId/invite-links/$inviteId',
+    );
+  }
+
+  Future<Map<String, dynamic>> joinViaInvite(String token) async {
+    return _api.post('/v1/joins', {'token': token});
+  }
+
+  Future<List<String>> listJoinRequests(String conversationId) async {
+    final res =
+        await _api.get('/v1/conversations/$conversationId/join-requests');
+    return (res['user_ids'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toList();
+  }
+
+  Future<void> resolveJoinRequest(
+    String conversationId,
+    String userId, {
+    required bool approve,
+  }) async {
+    final action = approve ? 'approve' : 'reject';
+    await _api.post(
+      '/v1/conversations/$conversationId/join-requests/$userId/$action',
+    );
   }
 
   Future<List<ChatMessage>> listMessages(
@@ -88,6 +179,7 @@ class ChatApi {
     String? messageType,
     bool viewOnce = false,
     String? envelopeB64,
+    List<String>? mentionedUserIds,
   }) async {
     final res = await _api.post('/v1/conversations/$conversationId/messages', {
       'client_message_id': clientMessageId ?? _uuid.v4(),
@@ -97,6 +189,8 @@ class ChatApi {
       if (mediaId != null) 'media_id': mediaId,
       if (messageType != null) 'message_type': messageType,
       'view_once': viewOnce,
+      if (mentionedUserIds != null && mentionedUserIds.isNotEmpty)
+        'mentioned_user_ids': mentionedUserIds,
     });
     return ChatMessage.fromJson(res, myUserId: myUserId);
   }
@@ -224,6 +318,12 @@ class ChatApi {
     return _api.get('/v1/media/$id');
   }
 
+  Future<List<int>> downloadMediaBytes(String id) async {
+    final meta = await getMedia(id);
+    final url = (meta['download_url'] as String?) ?? '/v1/media/$id/download';
+    return _api.getBytes(url);
+  }
+
   /// Create → PUT bytes → complete.
   Future<String> uploadLocalFile(File file, String contentType) async {
     final created = await createMedia(contentType);
@@ -314,6 +414,38 @@ class ChatApi {
       'peer_user_id': peerUserId,
       'fingerprint': fingerprint,
     });
+  }
+
+  Future<Map<String, dynamic>> createBackup({
+    String contentType = 'application/octet-stream',
+    String label = '',
+  }) async {
+    return _api.post('/v1/backups', {
+      'content_type': contentType,
+      'label': label,
+    });
+  }
+
+  Future<void> uploadBackupBytes(
+    String pathOrUrl,
+    List<int> bytes,
+    String contentType,
+  ) async {
+    await _api.putBytes(pathOrUrl, bytes, contentType);
+  }
+
+  Future<Map<String, dynamic>> latestBackup() async {
+    return _api.get('/v1/backups/latest');
+  }
+
+  Future<List<Map<String, dynamic>>> listBackups() async {
+    final res = await _api.get('/v1/backups');
+    return (res['backups'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<List<int>> downloadBackupBytes(String id) async {
+    return _api.getBytes('/v1/backups/$id/download');
   }
 
   Future<void> blockUser(String userId) async {

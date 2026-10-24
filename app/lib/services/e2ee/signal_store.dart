@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -117,6 +116,61 @@ class PersistentSignalStore implements SignalProtocolStore {
     );
     await _prefs.setString('$_prefix.sessions', jsonEncode(_sessionSnapshots));
     await _prefs.setString('$_prefix.trusted', jsonEncode(_trustedSnapshots));
+  }
+
+  /// Full local crypto state for passphrase-wrapped backup.
+  Map<String, dynamic> exportSnapshot() {
+    return {
+      'identity_pair':
+          _prefs.getString('$_prefix.identity_pair') ??
+          base64Encode(_identity.serialize()),
+      'registration_id': _registrationId,
+      'prekeys': Map<String, String>.from(_preKeySnapshots),
+      'signed_prekeys': Map<String, String>.from(_signedSnapshots),
+      'sessions': Map<String, String>.from(_sessionSnapshots),
+      'trusted': Map<String, String>.from(_trustedSnapshots),
+    };
+  }
+
+  /// Replace local store from a previously exported snapshot (same user/device).
+  Future<void> importSnapshot(Map<String, dynamic> snap) async {
+    final pair = snap['identity_pair'] as String?;
+    if (pair != null && pair.isNotEmpty) {
+      await _prefs.setString('$_prefix.identity_pair', pair);
+    }
+    final reg = snap['registration_id'];
+    if (reg is int) {
+      await _prefs.setInt('$_prefix.registration_id', reg);
+    }
+    _preKeySnapshots
+      ..clear()
+      ..addAll(
+        (snap['prekeys'] as Map? ?? {}).map(
+          (k, v) => MapEntry('$k', '$v'),
+        ),
+      );
+    _signedSnapshots
+      ..clear()
+      ..addAll(
+        (snap['signed_prekeys'] as Map? ?? {}).map(
+          (k, v) => MapEntry('$k', '$v'),
+        ),
+      );
+    _sessionSnapshots
+      ..clear()
+      ..addAll(
+        (snap['sessions'] as Map? ?? {}).map(
+          (k, v) => MapEntry('$k', '$v'),
+        ),
+      );
+    _trustedSnapshots
+      ..clear()
+      ..addAll(
+        (snap['trusted'] as Map? ?? {}).map(
+          (k, v) => MapEntry('$k', '$v'),
+        ),
+      );
+    await _flush();
   }
 
   Future<SignedPreKeyRecord?> activeSignedPreKey() async {

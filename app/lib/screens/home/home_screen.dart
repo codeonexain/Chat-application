@@ -12,6 +12,7 @@ import '../../widgets/conversation_tile.dart';
 import '../../widgets/empty_state.dart';
 import '../chat/chat_screen.dart';
 import '../chat/new_chat_screen.dart';
+import '../chat/join_group_screen.dart';
 import '../chat/new_group_screen.dart';
 import '../chat/starred_screen.dart';
 import '../profile/profile_screen.dart';
@@ -221,12 +222,27 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           FloatingActionButton.small(
+            heroTag: 'join',
+            tooltip: 'Join group',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const JoinGroupScreen()),
+              );
+              if (!context.mounted) return;
+              final u = context.read<AuthController>().user;
+              if (u != null) await context.read<ChatController>().loadFor(u);
+            },
+            backgroundColor: AppColors.paper,
+            child: const Icon(Icons.link),
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.small(
             heroTag: 'group',
             onPressed: () async {
               await Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const NewGroupScreen()),
               );
-              if (!mounted) return;
+              if (!context.mounted) return;
               final u = context.read<AuthController>().user;
               if (u != null) await context.read<ChatController>().loadFor(u);
             },

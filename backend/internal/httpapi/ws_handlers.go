@@ -125,10 +125,11 @@ func wsReadPump(
 		switch in.Type {
 		case "message.send":
 			var p struct {
-				ConversationID  string  `json:"conversation_id"`
-				ClientMessageID string  `json:"client_message_id"`
-				Body            string  `json:"body"`
-				ReplyToID       *string `json:"reply_to_id"`
+				ConversationID   string   `json:"conversation_id"`
+				ClientMessageID  string   `json:"client_message_id"`
+				Body             string   `json:"body"`
+				ReplyToID        *string  `json:"reply_to_id"`
+				MentionedUserIDs []string `json:"mentioned_user_ids"`
 			}
 			if err := json.Unmarshal(in.Payload, &p); err != nil {
 				continue
@@ -136,6 +137,7 @@ func wsReadPump(
 			msg, err := chat.Send(ctx, service.SendInput{
 				ConversationID: p.ConversationID, SenderID: client.UserID, SenderDeviceID: deviceID,
 				ClientMessageID: p.ClientMessageID, Body: p.Body, ReplyToID: p.ReplyToID,
+				MentionedUserIDs: p.MentionedUserIDs,
 			})
 			ackType := "message.ack"
 			payload, _ := json.Marshal(msg)
