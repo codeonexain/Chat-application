@@ -107,7 +107,7 @@ class _StatusScreenState extends State<StatusScreen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Row(
             children: [
               Expanded(
@@ -116,10 +116,8 @@ class _StatusScreenState extends State<StatusScreen>
                   decoration: const InputDecoration(hintText: 'Share a status…'),
                 ),
               ),
-              IconButton(
-                onPressed: _post,
-                icon: const Icon(Icons.send_rounded, color: AppColors.signal),
-              ),
+              const SizedBox(width: 8),
+              FilledButton(onPressed: _post, child: const Text('Post')),
             ],
           ),
         ),
@@ -128,13 +126,56 @@ class _StatusScreenState extends State<StatusScreen>
               ? const Center(child: CircularProgressIndicator())
               : RefreshIndicator(
                   onRefresh: _load,
-                  child: ListView.builder(
-                    itemCount: _items.length,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: _items.isEmpty ? 1 : _items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (context, i) {
+                      if (_items.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.only(top: 48),
+                          child: Center(
+                            child: Text(
+                              'No updates yet',
+                              style: TextStyle(color: AppColors.mute),
+                            ),
+                          ),
+                        );
+                      }
                       final s = _items[i];
-                      return ListTile(
-                        title: Text(s['body'] as String? ?? ''),
-                        subtitle: Text(s['user_id'] as String? ?? ''),
+                      return InkWell(
+                        onTap: () async {
+                          final id = s['id'] as String?;
+                          if (id != null) {
+                            await context.read<ChatApi>().viewStatus(id);
+                            await _load();
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppColors.line),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                s['body'] as String? ?? '',
+                                style: Theme.of(context).textTheme.bodyLarge,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'views ${s['view_count'] ?? 0} · tap to view',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: AppColors.mute),
+                              ),
+                            ],
+                          ),
+                        ),
                       );
                     },
                   ),

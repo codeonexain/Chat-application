@@ -43,6 +43,7 @@ type Sticker struct {
 	ID        string `json:"id"`
 	PackID    string `json:"pack_id"`
 	Emoji     string `json:"emoji"`
+	ImageURL  string `json:"image_url,omitempty"`
 	SortOrder int    `json:"sort_order"`
 }
 

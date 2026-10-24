@@ -5,19 +5,24 @@ import '../core/theme/app_colors.dart';
 import '../services/chat_api.dart';
 
 class StickerGifPick {
-  const StickerGifPick.sticker({required this.emoji, required this.stickerId})
-      : url = null,
+  const StickerGifPick.sticker({
+    required this.emoji,
+    required this.stickerId,
+    this.imageUrl,
+  })  : url = null,
         title = '',
         kind = 'sticker';
 
   const StickerGifPick.gif({required this.url, this.title = ''})
       : emoji = null,
         stickerId = null,
+        imageUrl = null,
         kind = 'gif';
 
   final String kind;
   final String? emoji;
   final String? stickerId;
+  final String? imageUrl;
   final String? url;
   final String title;
 }
@@ -70,7 +75,12 @@ class _StickerGifSheetState extends State<_StickerGifSheet>
       if (packs.isEmpty) {
         _stickers = [];
       } else {
-        final pack = await api.getStickerPack(packs.first['id'] as String);
+        // Prefer image pack when present.
+        final preferred = packs.cast<Map<String, dynamic>>().firstWhere(
+              (p) => p['id'] == 'relay-faces',
+              orElse: () => packs.first,
+            );
+        final pack = await api.getStickerPack(preferred['id'] as String);
         _stickers =
             (pack['stickers'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
       }
@@ -123,16 +133,28 @@ class _StickerGifSheetState extends State<_StickerGifSheet>
                         itemBuilder: (context, i) {
                           final s = _stickers[i];
                           final emoji = s['emoji'] as String? ?? '';
+                          final imageUrl = s['image_url'] as String? ?? '';
                           return InkWell(
                             onTap: () => Navigator.pop(
                               context,
                               StickerGifPick.sticker(
                                 emoji: emoji,
                                 stickerId: s['id'] as String? ?? '',
+                                imageUrl: imageUrl.isEmpty ? null : imageUrl,
                               ),
                             ),
                             child: Center(
-                              child: Text(emoji, style: const TextStyle(fontSize: 36)),
+                              child: imageUrl.isNotEmpty
+                                  ? Image.network(
+                                      imageUrl,
+                                      width: 48,
+                                      height: 48,
+                                      errorBuilder: (_, __, ___) => Text(
+                                        emoji,
+                                        style: const TextStyle(fontSize: 36),
+                                      ),
+                                    )
+                                  : Text(emoji, style: const TextStyle(fontSize: 36)),
                             ),
                           );
                         },

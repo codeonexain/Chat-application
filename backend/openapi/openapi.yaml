@@ -1,7 +1,7 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 1.3.0
+  version: 1.4.0
   description: |
     Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
     push, settings/auth (email OTP + password; no phone), communities, channels,

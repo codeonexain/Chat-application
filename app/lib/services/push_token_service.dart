@@ -3,10 +3,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../firebase_options.dart';
+
 /// Resolves a push token for `/v1/push/tokens`.
-///
-/// Tries Firebase Messaging when the app can initialize Firebase; otherwise
-/// uses `relay_push_token_override` pref or a stable `relay-dev-{deviceId}`.
 class PushTokenService {
   PushTokenService({this.deviceId = 'local-device'});
 
@@ -32,7 +31,9 @@ class PushTokenService {
   Future<String?> _tryFirebaseToken() async {
     try {
       if (Firebase.apps.isEmpty) {
-        await Firebase.initializeApp();
+        final opts = DefaultFirebaseOptions.currentPlatform;
+        if (opts.apiKey.isEmpty) return null;
+        await Firebase.initializeApp(options: opts);
       }
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission();

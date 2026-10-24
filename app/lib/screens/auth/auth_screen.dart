@@ -10,6 +10,7 @@ import '../../widgets/brand_mark.dart';
 import '../../widgets/relay_text_field.dart';
 import '../home/main_shell.dart';
 import 'forgot_password_screen.dart';
+import 'link_device_scan_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -253,8 +254,20 @@ class _AuthScreenState extends State<AuthScreen>
                     if (!isSignUp) ...[
                       const SizedBox(height: 8),
                       TextButton(
+                        onPressed: busy
+                            ? null
+                            : () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const LinkDeviceScanScreen(),
+                                  ),
+                                );
+                              },
+                        child: const Text('Scan link QR'),
+                      ),
+                      TextButton(
                         onPressed: busy ? null : _linkDevice,
-                        child: const Text('Link with code'),
+                        child: const Text('Enter link code'),
                       ),
                     ],
                   ],

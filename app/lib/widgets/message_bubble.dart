@@ -184,10 +184,20 @@ class MessageBubble extends StatelessWidget {
                   const SizedBox(height: 8),
                 ],
                 if (!deleted && message.messageType == 'sticker')
-                  Text(
-                    message.body,
-                    style: const TextStyle(fontSize: 56, height: 1.1),
-                  )
+                  message.body.startsWith('http')
+                      ? Image.network(
+                          message.body,
+                          width: 120,
+                          height: 120,
+                          errorBuilder: (_, __, ___) => Text(
+                            message.body,
+                            style: const TextStyle(fontSize: 56, height: 1.1),
+                          ),
+                        )
+                      : Text(
+                          message.body,
+                          style: const TextStyle(fontSize: 56, height: 1.1),
+                        )
                 else if (!deleted && message.messageType == 'gif')
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),

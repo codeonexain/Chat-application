@@ -43,7 +43,7 @@ func (r *StickerRepo) PackWithStickers(ctx context.Context, packID string) (doma
 		return domain.StickerPack{}, err
 	}
 	rows, err := r.db.Query(ctx, `
-		SELECT id, pack_id, emoji, sort_order FROM stickers
+		SELECT id, pack_id, emoji, COALESCE(image_url, ''), sort_order FROM stickers
 		WHERE pack_id = $1 ORDER BY sort_order
 	`, packID)
 	if err != nil {
@@ -53,7 +53,7 @@ func (r *StickerRepo) PackWithStickers(ctx context.Context, packID string) (doma
 	p.Stickers = make([]domain.Sticker, 0)
 	for rows.Next() {
 		var s domain.Sticker
-		if err := rows.Scan(&s.ID, &s.PackID, &s.Emoji, &s.SortOrder); err != nil {
+		if err := rows.Scan(&s.ID, &s.PackID, &s.Emoji, &s.ImageURL, &s.SortOrder); err != nil {
 			return domain.StickerPack{}, err
 		}
 		p.Stickers = append(p.Stickers, s)
@@ -64,7 +64,7 @@ func (r *StickerRepo) PackWithStickers(ctx context.Context, packID string) (doma
 func (r *StickerRepo) StickerByID(ctx context.Context, id string) (domain.Sticker, error) {
 	var s domain.Sticker
 	err := r.db.QueryRow(ctx, `
-		SELECT id, pack_id, emoji, sort_order FROM stickers WHERE id = $1
-	`, id).Scan(&s.ID, &s.PackID, &s.Emoji, &s.SortOrder)
+		SELECT id, pack_id, emoji, COALESCE(image_url, ''), sort_order FROM stickers WHERE id = $1
+	`, id).Scan(&s.ID, &s.PackID, &s.Emoji, &s.ImageURL, &s.SortOrder)
 	return s, err
 }

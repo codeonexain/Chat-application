@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:qr_flutter/qr_flutter.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../services/chat_api.dart';
 import '../../state/auth_controller.dart';
@@ -48,6 +50,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              QrImageView(
+                data: payload,
+                size: 200,
+                backgroundColor: Colors.white,
+              ),
+              const SizedBox(height: 12),
               Text(
                 code,
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
@@ -55,14 +63,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       fontWeight: FontWeight.w700,
                     ),
               ),
-              const SizedBox(height: 12),
-              SelectableText(
-                payload,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
               const SizedBox(height: 8),
               const Text(
-                'On the other device, open Sign in → Link with code and enter this within 2 minutes.',
+                'On the other device: Sign in → Scan link QR (or enter the code). Expires in 2 minutes.',
               ),
             ],
           ),

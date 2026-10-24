@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "1.3.0"
+const APIVersion = "1.4.0"
 
 type Dependencies struct {
 	Config       config.Config
@@ -50,7 +50,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	})
 	r.Get("/healthz", handleLive(deps.Health))
 	r.Get("/readyz", handleReady(deps.Health))
-	r.Get("/v1/meta", handleMeta(APIVersion, deps.Config.AppEnv))
+	r.Get("/v1/meta", handleMeta(APIVersion, deps.Config.AppEnv, deps.Hub))
 	r.Get("/openapi.yaml", handleOpenAPI(deps.OpenAPIPath))
 	r.Get("/docs", handleSwaggerUI())
 	r.Get("/docs/", handleSwaggerUI())

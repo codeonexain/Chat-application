@@ -287,6 +287,7 @@ class _ChatScreenState extends State<ChatScreen> {
           userId: auth.user!.id,
           emoji: pick.emoji ?? '',
           stickerId: pick.stickerId ?? '',
+          imageUrl: pick.imageUrl,
         );
       } else if (pick.url != null) {
         await chat.sendGif(

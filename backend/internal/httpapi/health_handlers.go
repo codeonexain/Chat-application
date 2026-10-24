@@ -23,13 +23,17 @@ func handleReady(reg *health.Registry) http.HandlerFunc {
 	}
 }
 
-func handleMeta(version, env string) http.HandlerFunc {
+func handleMeta(version, env string, hub interface{ ConnCount() int }) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
+		out := map[string]any{
 			"service": "relay-api",
 			"version": version,
 			"env":     env,
-			"phase":   "2",
-		})
+			"phase":   "gap-complete",
+		}
+		if hub != nil {
+			out["ws_connections"] = hub.ConnCount()
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }

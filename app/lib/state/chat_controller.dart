@@ -1062,13 +1062,15 @@ class ChatController extends ChangeNotifier {
     required String userId,
     required String emoji,
     required String stickerId,
+    String? imageUrl,
   }) async {
     final conversationId = activeConversationId;
     if (conversationId == null) return;
     try {
+      final body = (imageUrl != null && imageUrl.isNotEmpty) ? imageUrl : emoji;
       final msg = await _api.send(
         conversationId: conversationId,
-        body: emoji,
+        body: body,
         messageType: 'sticker',
         myUserId: userId,
         clientMessageId: 'stk-${DateTime.now().microsecondsSinceEpoch}',
