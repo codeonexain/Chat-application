@@ -13,23 +13,25 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "0.8.0"
+const APIVersion = "1.2.0"
 
 type Dependencies struct {
-	Config      config.Config
-	Logger      *slog.Logger
-	Health      *health.Registry
-	Limiter     *ratelimit.Limiter
-	OpenAPIPath string
-	Auth        *service.AuthService
-	Account     *service.AccountService
-	Chat        *service.ChatService
+	Config       config.Config
+	Logger       *slog.Logger
+	Health       *health.Registry
+	Limiter      *ratelimit.Limiter
+	OpenAPIPath  string
+	Auth         *service.AuthService
+	Account      *service.AccountService
+	Chat         *service.ChatService
 	Media        *service.MediaService
 	LinkPreview  *service.LinkPreviewService
 	Push         *service.PushService
 	E2EE         *service.E2EEService
 	StatusCall   *service.StatusCallService
 	Safety       *service.SafetyService
+	Communities  *service.CommunityService
+	Stickers     *service.StickerService
 	Hub          *realtime.Hub
 	Presence     *realtime.PresenceStore
 	Tickets      *wsticket.Store
@@ -37,7 +39,7 @@ type Dependencies struct {
 
 func NewRouter(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
-	for _, mw := range MiddlewareStack(deps.Config, deps.Logger, deps.Limiter) {
+	for _, mw := range MiddlewareStack(deps.Config, deps.Logger, deps.Limiter, deps.Health) {
 		r.Use(mw)
 	}
 	r.Use(InjectLogger(deps.Logger))
@@ -64,6 +66,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			r.Post("/auth/token/refresh", handleRefresh(deps.Auth))
 			r.Post("/auth/password/forgot", handleForgotPassword(deps.Auth))
 			r.Post("/auth/password/reset", handleResetPassword(deps.Auth))
+			r.Post("/auth/device-link", handleDeviceLinkRedeem(deps.Auth))
 
 			r.Group(func(r chi.Router) {
 				r.Use(RequireAuth(deps.Auth))
@@ -79,6 +82,7 @@ func NewRouter(deps Dependencies) http.Handler {
 
 				r.Get("/devices", handleListDevices(deps.Account))
 				r.Delete("/devices/{id}", handleRevokeDevice(deps.Account))
+				r.Post("/devices/link-code", handleDeviceLinkCreate(deps.Auth))
 
 				r.Get("/blocks", handleListBlocks(deps.Account))
 				r.Post("/blocks", handleBlock(deps.Account))
@@ -164,6 +168,21 @@ func NewRouter(deps Dependencies) http.Handler {
 				if deps.Safety != nil {
 					r.Post("/reports", handleReport(deps.Safety))
 					r.Get("/account/export", handleAccountExport(deps.Safety))
+				}
+				if deps.Communities != nil {
+					r.Get("/communities", handleCommunityList(deps.Communities))
+					r.Post("/communities", handleCommunityCreate(deps.Communities))
+					r.Get("/communities/{id}", handleCommunityGet(deps.Communities))
+					r.Patch("/communities/{id}", handleCommunityUpdate(deps.Communities))
+					r.Post("/communities/{id}/members", handleCommunityAddMember(deps.Communities))
+					r.Delete("/communities/{id}/members/{userId}", handleCommunityRemoveMember(deps.Communities))
+					r.Post("/communities/{id}/groups", handleCommunityLinkGroup(deps.Communities))
+					r.Delete("/communities/{id}/groups/{conversationId}", handleCommunityUnlinkGroup(deps.Communities))
+				}
+				if deps.Stickers != nil {
+					r.Get("/stickers/packs", handleStickerPacks(deps.Stickers))
+					r.Get("/stickers/packs/{id}", handleStickerPack(deps.Stickers))
+					r.Get("/gifs/search", handleGIFSearch(deps.Stickers))
 				}
 			})
 		})

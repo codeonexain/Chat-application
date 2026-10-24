@@ -8,6 +8,7 @@ import '../models/app_user.dart';
 import '../models/chat_message.dart';
 import '../models/conversation.dart';
 import '../services/api_client.dart';
+import '../services/call_session.dart';
 import '../services/chat_api.dart';
 import '../services/e2ee/e2ee_client.dart';
 import '../services/realtime_client.dart';
@@ -19,12 +20,16 @@ class IncomingCall {
     required this.conversationId,
     required this.callerId,
     required this.kind,
+    this.sdpOffer = '',
+    this.iceServers = const [],
   });
 
   final String id;
   final String conversationId;
   final String callerId;
   final String kind;
+  final String sdpOffer;
+  final List<Map<String, dynamic>> iceServers;
 }
 
 class ChatController extends ChangeNotifier {
@@ -58,6 +63,7 @@ class ChatController extends ChangeNotifier {
   String? peerPresenceLabel;
   ChatMessage? replyTo;
   IncomingCall? incomingCall;
+  CallSession? activeCall;
   bool e2eeEnabled = true;
 
   ChatApi get api => _api;
@@ -131,17 +137,42 @@ class ChatController extends ChangeNotifier {
             conversationId: conv,
             callerId: caller,
             kind: payload['kind'] as String? ?? 'voice',
+            sdpOffer: payload['sdp_offer'] as String? ?? '',
           );
         }
       case 'call.update':
         final status = payload['status'] as String?;
+        final callId = payload['id'] as String?;
+        if (status == 'accepted' &&
+            activeCall != null &&
+            activeCall!.isCaller &&
+            callId == activeCall!.callId) {
+          final answer = payload['sdp_answer'] as String? ?? '';
+          if (answer.isNotEmpty) {
+            activeCall!.applyRemoteAnswer(answer);
+          }
+        }
         if (status == 'ended' ||
             status == 'rejected' ||
-            status == 'missed' ||
-            status == 'accepted') {
-          if (incomingCall?.id == payload['id']) {
+            status == 'missed') {
+          if (incomingCall?.id == callId) {
             incomingCall = null;
           }
+          if (activeCall?.callId == callId) {
+            activeCall?.dispose();
+            activeCall = null;
+          }
+        }
+        if (status == 'accepted' && incomingCall?.id == callId) {
+          incomingCall = null;
+        }
+      case 'call.ice':
+        final iceCallId = payload['call_id'] as String?;
+        final candidate = payload['candidate'] as String?;
+        if (activeCall != null &&
+            iceCallId == activeCall!.callId &&
+            candidate != null) {
+          activeCall!.addIceCandidate(candidate);
         }
     }
     notifyListeners();
@@ -953,16 +984,98 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> answerCall({required bool accept}) async {
+  Future<CallSession?> answerCall({required bool accept}) async {
     final call = incomingCall;
-    if (call == null) return;
+    if (call == null) return null;
+    if (!accept) {
+      try {
+        await _api.updateCall(call.id, status: 'rejected');
+        incomingCall = null;
+        error = null;
+      } on ApiException catch (e) {
+        error = e.message;
+      }
+      notifyListeners();
+      return null;
+    }
     try {
-      await _api.updateCall(
-        call.id,
-        status: accept ? 'accepted' : 'rejected',
-        sdpAnswer: accept ? 'relay-answer' : '',
+      final session = CallSession(
+        api: _api,
+        callId: call.id,
+        kind: call.kind,
+        isCaller: false,
       );
+      await session.acceptIncoming(
+        sdpOfferRaw: call.sdpOffer.isEmpty ? 'relay-offer' : call.sdpOffer,
+        iceServers: call.iceServers,
+      );
+      activeCall = session;
       incomingCall = null;
+      error = null;
+      notifyListeners();
+      return session;
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      error = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<CallSession?> startCall(String kind) async {
+    final id = activeConversationId;
+    if (id == null) return null;
+    try {
+      final session = CallSession(
+        api: _api,
+        callId: 'pending',
+        kind: kind,
+        isCaller: true,
+      );
+      final offer = await session.prepareOffer();
+      final res = await _api.startCall(
+        conversationId: id,
+        kind: kind,
+        sdpOffer: offer,
+      );
+      final callId = res['id'] as String? ?? '';
+      session.bindCallId(callId);
+      activeCall = session;
+      error = null;
+      notifyListeners();
+      return session;
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      error = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> sendSticker({
+    required String userId,
+    required String emoji,
+    required String stickerId,
+  }) async {
+    final conversationId = activeConversationId;
+    if (conversationId == null) return;
+    try {
+      final msg = await _api.send(
+        conversationId: conversationId,
+        body: emoji,
+        messageType: 'sticker',
+        myUserId: userId,
+        clientMessageId: 'stk-${DateTime.now().microsecondsSinceEpoch}',
+      );
+      if (!activeMessages.any((m) => m.id == msg.id)) {
+        activeMessages = [...activeMessages, msg];
+      }
       error = null;
     } on ApiException catch (e) {
       error = e.message;
@@ -970,11 +1083,25 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> startCall(String kind) async {
-    final id = activeConversationId;
-    if (id == null) return;
+  Future<void> sendGif({
+    required String userId,
+    required String url,
+    String title = '',
+  }) async {
+    final conversationId = activeConversationId;
+    if (conversationId == null) return;
     try {
-      await _api.startCall(conversationId: id, kind: kind);
+      final body = title.isEmpty ? url : '$title\n$url';
+      final msg = await _api.send(
+        conversationId: conversationId,
+        body: body,
+        messageType: 'gif',
+        myUserId: userId,
+        clientMessageId: 'gif-${DateTime.now().microsecondsSinceEpoch}',
+      );
+      if (!activeMessages.any((m) => m.id == msg.id)) {
+        activeMessages = [...activeMessages, msg];
+      }
       error = null;
     } on ApiException catch (e) {
       error = e.message;

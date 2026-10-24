@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"regexp"
@@ -65,6 +67,7 @@ type AuthService struct {
 	privacy  *repository.PrivacyRepo
 	erasure  *repository.ErasureRepo
 	resets   *repository.PasswordResetRepo
+	links    *repository.DeviceLinkRepo
 	logger   *slog.Logger
 	cfg      AuthConfig
 }
@@ -88,6 +91,59 @@ func (s *AuthService) WithPasswordResets(repo *repository.PasswordResetRepo, log
 	s.resets = repo
 	s.logger = logger
 	return s
+}
+
+func (s *AuthService) WithDeviceLinks(repo *repository.DeviceLinkRepo) *AuthService {
+	s.links = repo
+	return s
+}
+
+func (s *AuthService) CreateDeviceLinkCode(ctx context.Context, userID, deviceID string) (domain.DeviceLinkCode, error) {
+	if s.links == nil {
+		return domain.DeviceLinkCode{}, ErrUnavailable
+	}
+	if _, err := s.RequireActiveUser(ctx, userID); err != nil {
+		return domain.DeviceLinkCode{}, err
+	}
+	var raw [6]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return domain.DeviceLinkCode{}, err
+	}
+	code := strings.ToUpper(hex.EncodeToString(raw[:]))
+	expires := time.Now().UTC().Add(2 * time.Minute)
+	var devicePtr *string
+	if deviceID != "" {
+		devicePtr = &deviceID
+	}
+	if err := s.links.Create(ctx, code, userID, devicePtr, expires); err != nil {
+		return domain.DeviceLinkCode{}, err
+	}
+	return domain.DeviceLinkCode{
+		Code: code, ExpiresAt: expires,
+		QRPayload: "relay://link?code=" + code,
+	}, nil
+}
+
+func (s *AuthService) RedeemDeviceLink(ctx context.Context, code string, dev DeviceInput) (SessionResult, error) {
+	if s.links == nil {
+		return SessionResult{}, ErrUnavailable
+	}
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if len(code) < 8 {
+		return SessionResult{}, ErrValidation
+	}
+	userID, err := s.links.Consume(ctx, code)
+	if err != nil {
+		if errors.Is(err, repository.ErrConflict) || errors.Is(err, repository.ErrNotFound) {
+			return SessionResult{}, ErrUnauthorized
+		}
+		return SessionResult{}, err
+	}
+	user, err := s.RequireActiveUser(ctx, userID)
+	if err != nil {
+		return SessionResult{}, err
+	}
+	return s.issueSession(ctx, user, dev)
 }
 
 func (s *AuthService) SignUp(ctx context.Context, name, email, pass string, dev DeviceInput) (SessionResult, error) {

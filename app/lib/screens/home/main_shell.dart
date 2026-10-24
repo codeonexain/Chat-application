@@ -4,10 +4,11 @@ import '../../core/theme/app_colors.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../../widgets/incoming_call_banner.dart';
 import '../calls/calls_screen.dart';
+import '../communities/communities_screen.dart';
 import '../status/status_screen.dart';
 import 'home_screen.dart';
 
-/// WhatsApp-style shell: Chats / Updates / Calls.
+/// WhatsApp-style shell: Chats / Updates / Communities / Calls.
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
 
@@ -31,6 +32,7 @@ class _MainShellState extends State<MainShell> {
                 children: const [
                   HomeScreen(),
                   StatusScreen(embedded: true),
+                  CommunitiesScreen(embedded: true),
                   CallsScreen(),
                 ],
               ),
@@ -54,6 +56,11 @@ class _MainShellState extends State<MainShell> {
             icon: Icon(Icons.amp_stories_outlined),
             selectedIcon: Icon(Icons.amp_stories),
             label: 'Updates',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.groups_outlined),
+            selectedIcon: Icon(Icons.groups_rounded),
+            label: 'Communities',
           ),
           NavigationDestination(
             icon: Icon(Icons.call_outlined),

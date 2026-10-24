@@ -142,7 +142,8 @@ func main() {
 		AccessTTL:     cfg.AccessTokenTTL,
 		RefreshTTL:    cfg.RefreshTokenTTL,
 		DeletionGrace: cfg.AccountDeletionGrace,
-	}).WithPasswordResets(repository.NewPasswordResetRepo(db), logger)
+	}).WithPasswordResets(repository.NewPasswordResetRepo(db), logger).
+		WithDeviceLinks(repository.NewDeviceLinkRepo(db))
 	accountSvc := service.NewAccountService(users, profiles, privacy, devices, blocks)
 	pollRepo := repository.NewPollRepo(db)
 	chatSvc := service.NewChatService(chatRepo, users, blocks, privacy, hub, presence).
@@ -161,6 +162,8 @@ func main() {
 		WithBackups(backupRepo, store, publicBase)
 	statusSvc := service.NewStatusCallService(statusRepo, chatSvc, hub, bus, iceServersFromEnv())
 	safetySvc := service.NewSafetyService(reportRepo, chatRepo, erasure, mediaRepo, store)
+	communitySvc := service.NewCommunityService(repository.NewCommunityRepo(db), chatSvc)
+	stickerSvc := service.NewStickerService(repository.NewStickerRepo(db))
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -180,6 +183,8 @@ func main() {
 		E2EE:        e2eeSvc,
 		StatusCall:  statusSvc,
 		Safety:      safetySvc,
+		Communities: communitySvc,
+		Stickers:    stickerSvc,
 		Hub:         hub,
 		Presence:    presence,
 		Tickets:     tickets,
@@ -238,24 +243,28 @@ func getenvPublicBase(httpAddr string) string {
 }
 
 func iceServersFromEnv() []service.ICEServer {
+	// Always offer a public STUN so WebRTC can connect on LAN/public nets.
+	out := []service.ICEServer{{
+		URLs: []string{"stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"},
+	}}
 	urls := os.Getenv("TURN_URLS")
 	if urls == "" {
-		return nil
+		return out
 	}
 	parts := strings.Split(urls, ",")
-	out := make([]string, 0, len(parts))
+	turnURLs := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
 		if p != "" {
-			out = append(out, p)
+			turnURLs = append(turnURLs, p)
 		}
 	}
-	if len(out) == 0 {
-		return nil
+	if len(turnURLs) == 0 {
+		return out
 	}
-	return []service.ICEServer{{
-		URLs:       out,
+	return append(out, service.ICEServer{
+		URLs:       turnURLs,
 		Username:   os.Getenv("TURN_USERNAME"),
 		Credential: os.Getenv("TURN_CREDENTIAL"),
-	}}
+	})
 }

@@ -1,11 +1,12 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
     push, settings/auth (password change/reset, privacy, devices, blocks; no phone OTP),
-    Signal E2EE, account export.
+    communities, stickers/GIFs, device link codes, Signal E2EE, account export.
+    Rate-limit headers and load-shed on drain.
 servers:
   - url: http://localhost:8080
 tags:
@@ -336,6 +337,206 @@ paths:
           description: Revoked
         "404":
           $ref: "#/components/responses/Error"
+  /v1/devices/link-code:
+    post:
+      tags: [devices]
+      summary: Create a short-lived device link code (QR lite)
+      operationId: createDeviceLinkCode
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Link code
+  /v1/auth/device-link:
+    post:
+      tags: [auth]
+      summary: Redeem a device link code (no password)
+      operationId: redeemDeviceLink
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                platform: { type: string }
+                device_name: { type: string }
+                app_version: { type: string }
+      responses:
+        "200":
+          description: Session
+        "401":
+          $ref: "#/components/responses/Error"
+  /v1/communities:
+    get:
+      tags: [chat]
+      summary: List communities for the current user
+      operationId: listCommunities
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Communities
+    post:
+      tags: [chat]
+      summary: Create a community
+      operationId: createCommunity
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                description: { type: string }
+      responses:
+        "201":
+          description: Created
+  /v1/communities/{id}:
+    get:
+      tags: [chat]
+      summary: Community detail
+      operationId: getCommunity
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Detail
+    patch:
+      tags: [chat]
+      summary: Update community
+      operationId: patchCommunity
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Updated
+  /v1/communities/{id}/members:
+    post:
+      tags: [chat]
+      summary: Add community member
+      operationId: addCommunityMember
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Added
+  /v1/communities/{id}/members/{userId}:
+    delete:
+      tags: [chat]
+      summary: Remove community member
+      operationId: removeCommunityMember
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Removed
+  /v1/communities/{id}/groups:
+    post:
+      tags: [chat]
+      summary: Link a group conversation into a community
+      operationId: linkCommunityGroup
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Linked
+  /v1/communities/{id}/groups/{conversationId}:
+    delete:
+      tags: [chat]
+      summary: Unlink a group from a community
+      operationId: unlinkCommunityGroup
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: conversationId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Unlinked
+  /v1/stickers/packs:
+    get:
+      tags: [chat]
+      summary: List sticker packs
+      operationId: listStickerPacks
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Packs
+  /v1/stickers/packs/{id}:
+    get:
+      tags: [chat]
+      summary: Sticker pack with stickers
+      operationId: getStickerPack
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Pack
+  /v1/gifs/search:
+    get:
+      tags: [chat]
+      summary: Search GIFs (Tenor when TENOR_API_KEY set; curated fallback)
+      operationId: searchGifs
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer }
+      responses:
+        "200":
+          description: GIFs
   /v1/blocks:
     get:
       tags: [blocks]

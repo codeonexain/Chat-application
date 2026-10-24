@@ -183,7 +183,27 @@ class MessageBubble extends StatelessWidget {
                   _LinkPreviewCard(preview: message.linkPreview!),
                   const SizedBox(height: 8),
                 ],
-                if (deleted || message.body.isNotEmpty)
+                if (!deleted && message.messageType == 'sticker')
+                  Text(
+                    message.body,
+                    style: const TextStyle(fontSize: 56, height: 1.1),
+                  )
+                else if (!deleted && message.messageType == 'gif')
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(
+                      message.body.contains('\n')
+                          ? message.body.split('\n').last
+                          : message.body,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      errorBuilder: (_, __, ___) => Text(
+                        message.body,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ),
+                  )
+                else if (deleted || message.body.isNotEmpty)
                   deleted
                       ? Text(
                           'This message was deleted',

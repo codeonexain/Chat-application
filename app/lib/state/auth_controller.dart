@@ -27,6 +27,10 @@ class AuthController extends ChangeNotifier {
     return _run(() => _auth.signIn(email: email, password: password));
   }
 
+  Future<bool> linkWithCode(String code) async {
+    return _run(() => _auth.linkWithCode(code));
+  }
+
   Future<bool> signUp(String name, String email, String password) async {
     return _run(
       () => _auth.signUp(name: name, email: email, password: password),

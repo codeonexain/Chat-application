@@ -57,6 +57,10 @@ class Conversation {
           body = 'Voice message';
         case 'media':
           body = 'Photo';
+        case 'sticker':
+          body = 'Sticker';
+        case 'gif':
+          body = 'GIF';
         case 'poll':
           body = 'Poll';
         case 'system':

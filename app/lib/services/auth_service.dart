@@ -85,6 +85,18 @@ class AuthService {
     }
   }
 
+  Future<AppUser> linkWithCode(String code) async {
+    try {
+      final res = await _api.post('/v1/auth/device-link', {
+        'code': code.trim().toUpperCase(),
+        ..._devicePayload(),
+      });
+      return _applySession(res);
+    } on ApiException catch (e) {
+      throw AuthException(e.message);
+    }
+  }
+
   Future<bool> tryRefresh() async {
     final rt = refreshToken ?? _session.refreshToken;
     if (rt == null) return false;

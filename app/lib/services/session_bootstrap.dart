@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'chat_api.dart';
 import 'e2ee/e2ee_client.dart';
+import 'push_token_service.dart';
 
 /// Registers push token + installs real Signal identity/prekeys after login.
 class SessionBootstrap {
@@ -22,9 +23,9 @@ class SessionBootstrap {
 
   Future<void> _registerPush(String deviceId) async {
     try {
-      // Stable device-scoped placeholder until firebase_messaging is wired with real FCM.
-      final token = 'relay-dev-$deviceId';
-      await _api.registerPush(kIsWeb ? 'web' : 'fcm', token);
+      final resolved = await PushTokenService(deviceId: deviceId).resolve();
+      await _api.registerPush(resolved.provider, resolved.token);
+      debugPrint('push registered provider=${resolved.provider}');
     } catch (e) {
       debugPrint('push register skipped: $e');
     }

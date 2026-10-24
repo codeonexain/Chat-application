@@ -483,4 +483,68 @@ class ChatApi {
   Future<void> blockUser(String userId) async {
     await _api.post('/v1/blocks', {'user_id': userId});
   }
+
+  Future<List<Map<String, dynamic>>> listCommunities() async {
+    final res = await _api.get('/v1/communities');
+    return (res['communities'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createCommunity(
+    String name, {
+    String description = '',
+  }) async {
+    return _api.post('/v1/communities', {
+      'name': name,
+      'description': description,
+    });
+  }
+
+  Future<Map<String, dynamic>> getCommunity(String id) async {
+    return _api.get('/v1/communities/$id');
+  }
+
+  Future<void> linkCommunityGroup(String communityId, String conversationId) async {
+    await _api.post('/v1/communities/$communityId/groups', {
+      'conversation_id': conversationId,
+    });
+  }
+
+  Future<void> unlinkCommunityGroup(
+    String communityId,
+    String conversationId,
+  ) async {
+    await _api.delete('/v1/communities/$communityId/groups/$conversationId');
+  }
+
+  Future<List<Map<String, dynamic>>> listStickerPacks() async {
+    final res = await _api.get('/v1/stickers/packs');
+    return (res['packs'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> getStickerPack(String id) async {
+    return _api.get('/v1/stickers/packs/$id');
+  }
+
+  Future<List<Map<String, dynamic>>> searchGifs(String query, {int limit = 12}) async {
+    final q = Uri.encodeQueryComponent(query);
+    final res = await _api.get('/v1/gifs/search?q=$q&limit=$limit');
+    return (res['gifs'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createDeviceLinkCode() async {
+    return _api.post('/v1/devices/link-code', {});
+  }
+
+  Future<Map<String, dynamic>> redeemDeviceLink({
+    required String code,
+    String platform = 'android',
+    String deviceName = 'Linked device',
+  }) async {
+    return _api.post('/v1/auth/device-link', {
+      'code': code,
+      'platform': platform,
+      'device_name': deviceName,
+    });
+  }
 }

@@ -167,6 +167,13 @@ class _AuthScreenState extends State<AuthScreen>
                             )
                           : Text(isSignUp ? 'Create account' : 'Continue'),
                     ),
+                    if (!isSignUp) ...[
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: busy ? null : _linkDevice,
+                        child: const Text('Link with code'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -174,6 +181,47 @@ class _AuthScreenState extends State<AuthScreen>
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _linkDevice() async {
+    final ctrl = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Link with code'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(
+            labelText: 'Code from your other device',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Link'),
+          ),
+        ],
+      ),
+    );
+    if (code == null || code.isEmpty || !mounted) return;
+    final auth = context.read<AuthController>();
+    final chat = context.read<ChatController>();
+    final ok = await auth.linkWithCode(code);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(auth.error ?? 'Link failed')),
+      );
+      return;
+    }
+    await chat.loadFor(auth.user!);
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const MainShell()),
     );
   }
 

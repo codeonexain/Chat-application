@@ -19,6 +19,8 @@ import '../../widgets/atmosphere_background.dart';
 import '../../widgets/avatar_chip.dart';
 import '../../widgets/incoming_call_banner.dart';
 import '../../widgets/message_bubble.dart';
+import '../../widgets/sticker_gif_picker.dart';
+import '../calls/active_call_screen.dart';
 import 'chat_info_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -265,6 +267,11 @@ class _ChatScreenState extends State<ChatScreen> {
               title: const Text('Voice note (file)'),
               onTap: () => Navigator.pop(context, 'voice'),
             ),
+            ListTile(
+              leading: const Icon(Icons.emoji_emotions_outlined),
+              title: const Text('Sticker / GIF'),
+              onTap: () => Navigator.pop(context, 'sticker'),
+            ),
           ],
         ),
       ),
@@ -272,6 +279,24 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted || choice == null) return;
     final auth = context.read<AuthController>();
     final chat = context.read<ChatController>();
+    if (choice == 'sticker') {
+      final pick = await showStickerGifPicker(context);
+      if (pick == null || !mounted) return;
+      if (pick.kind == 'sticker') {
+        await chat.sendSticker(
+          userId: auth.user!.id,
+          emoji: pick.emoji ?? '',
+          stickerId: pick.stickerId ?? '',
+        );
+      } else if (pick.url != null) {
+        await chat.sendGif(
+          userId: auth.user!.id,
+          url: pick.url!,
+          title: pick.title,
+        );
+      }
+      return;
+    }
     if (choice == 'record') {
       await _recordVoice(auth.user!.id);
       return;
@@ -545,15 +570,22 @@ class _ChatScreenState extends State<ChatScreen> {
                           case 'clear':
                             await chat.patchActive(clear: true);
                           case 'voice':
-                            await chat.startCall('voice');
-                            messenger.showSnackBar(
-                              const SnackBar(content: Text('Calling…')),
-                            );
                           case 'video':
-                            await chat.startCall('video');
-                            messenger.showSnackBar(
-                              const SnackBar(content: Text('Video calling…')),
-                            );
+                            final session = await chat.startCall(v);
+                            if (session != null && context.mounted) {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => ActiveCallScreen(
+                                    session: session,
+                                    title: widget.conversation.title,
+                                  ),
+                                ),
+                              );
+                            } else if (chat.error != null) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(chat.error!)),
+                              );
+                            }
                           case 'poll':
                             await _createPoll();
                         }

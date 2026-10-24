@@ -1,17 +1,19 @@
 package httpapi
 
 import (
+	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/relay/chat/internal/config"
 	"github.com/relay/chat/internal/platform/apperr"
+	"github.com/relay/chat/internal/platform/health"
 	"github.com/relay/chat/internal/platform/logx"
 	"github.com/relay/chat/internal/platform/ratelimit"
-	"log/slog"
 )
 
 func RequestIDMiddleware(next http.Handler) http.Handler {
@@ -119,7 +121,13 @@ func RateLimit(limiter *ratelimit.Limiter, logger *slog.Logger) func(http.Handle
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := clientIP(r)
-			if !limiter.Allow(key) {
+			d := limiter.Take(key)
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(d.Limit))
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(d.Remaining))
+			if !d.Allowed {
+				if d.RetryAfter > 0 {
+					w.Header().Set("Retry-After", strconv.Itoa(int(d.RetryAfter.Seconds())))
+				}
 				writeError(w, r, logger, apperr.RateLimited("too many requests"))
 				return
 			}
@@ -128,7 +136,26 @@ func RateLimit(limiter *ratelimit.Limiter, logger *slog.Logger) func(http.Handle
 	}
 }
 
-func MiddlewareStack(cfg config.Config, logger *slog.Logger, limiter *ratelimit.Limiter) []func(http.Handler) http.Handler {
+// LoadShed returns 503 when the process is draining (rolling deploy / overload).
+func LoadShed(reg *health.Registry, logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.URL.Path
+			if path == "/healthz" || path == "/readyz" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if reg != nil && reg.Draining() {
+				w.Header().Set("Retry-After", "5")
+				writeError(w, r, logger, apperr.Unavailable("service draining"))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func MiddlewareStack(cfg config.Config, logger *slog.Logger, limiter *ratelimit.Limiter, reg *health.Registry) []func(http.Handler) http.Handler {
 	return []func(http.Handler) http.Handler{
 		RequestIDMiddleware,
 		Recover(logger),
@@ -136,6 +163,7 @@ func MiddlewareStack(cfg config.Config, logger *slog.Logger, limiter *ratelimit.
 		CORS(cfg.CORSAllowOrigins),
 		BodyLimit(cfg.RequestBodyLimitBytes),
 		AccessLog(logger),
+		LoadShed(reg, logger),
 		RateLimit(limiter, logger),
 	}
 }

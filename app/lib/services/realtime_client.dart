@@ -17,13 +17,32 @@ class RealtimeClient {
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
   Timer? _ping;
+  Timer? _reconnect;
   bool _wanted = false;
+  int _attempt = 0;
 
   bool get connected => _channel != null && _wanted;
 
   Future<void> connect() async {
     _wanted = true;
+    _attempt = 0;
     await _open();
+  }
+
+  Duration _backoff() {
+    // Exponential backoff with jitter: 1s, 2s, 4s … capped at 30s.
+    final exp = _attempt.clamp(0, 5);
+    final baseMs = (1000 * (1 << exp)).clamp(1000, 30000);
+    final jitter = DateTime.now().millisecond % 400;
+    return Duration(milliseconds: baseMs + jitter);
+  }
+
+  void _scheduleReconnect() {
+    if (!_wanted) return;
+    _reconnect?.cancel();
+    final delay = _backoff();
+    _attempt++;
+    _reconnect = Timer(delay, _open);
   }
 
   Future<void> _open() async {
@@ -33,6 +52,7 @@ class RealtimeClient {
       final ticket = await getTicket();
       final uri = Uri.parse('${AppConfig.wsBase}/v1/ws?ticket=$ticket');
       _channel = WebSocketChannel.connect(uri);
+      _attempt = 0;
       _sub = _channel!.stream.listen(
         (data) {
           try {
@@ -49,25 +69,15 @@ class RealtimeClient {
             onEvent?.call(type, body);
           } catch (_) {}
         },
-        onDone: () {
-          if (_wanted) {
-            Future<void>.delayed(const Duration(seconds: 2), _open);
-          }
-        },
-        onError: (_) {
-          if (_wanted) {
-            Future<void>.delayed(const Duration(seconds: 2), _open);
-          }
-        },
+        onDone: _scheduleReconnect,
+        onError: (_) => _scheduleReconnect(),
       );
       _ping?.cancel();
       _ping = Timer.periodic(const Duration(seconds: 25), (_) {
         send('presence.ping', {});
       });
     } catch (_) {
-      if (_wanted) {
-        Future<void>.delayed(const Duration(seconds: 3), _open);
-      }
+      _scheduleReconnect();
     }
   }
 
@@ -78,7 +88,12 @@ class RealtimeClient {
   }
 
   Future<void> disconnect({bool keepWanted = false}) async {
-    if (!keepWanted) _wanted = false;
+    if (!keepWanted) {
+      _wanted = false;
+      _reconnect?.cancel();
+      _reconnect = null;
+      _attempt = 0;
+    }
     _ping?.cancel();
     _ping = null;
     await _sub?.cancel();

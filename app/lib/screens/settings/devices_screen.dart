@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../services/chat_api.dart';
 import '../../state/auth_controller.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../auth/auth_screen.dart';
@@ -32,6 +33,48 @@ class _DevicesScreenState extends State<DevicesScreen> {
       _devices = [];
     }
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _showLinkCode() async {
+    try {
+      final res = await context.read<ChatApi>().createDeviceLinkCode();
+      final code = res['code'] as String? ?? '';
+      final payload = res['qr_payload'] as String? ?? code;
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Link a device'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                code,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      letterSpacing: 2,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              SelectableText(
+                payload,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'On the other device, open Sign in → Link with code and enter this within 2 minutes.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   Future<void> _revoke(String id) async {
@@ -83,9 +126,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.arrow_back_rounded),
                     ),
-                    Text(
-                      'Linked devices',
-                      style: Theme.of(context).textTheme.headlineSmall,
+                    Expanded(
+                      child: Text(
+                        'Linked devices',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _showLinkCode,
+                      icon: const Icon(Icons.qr_code_2_rounded),
+                      label: const Text('Link'),
                     ),
                   ],
                 ),
