@@ -71,6 +71,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _privacy = updated);
   }
 
+  Future<void> _toggleQuietHours(bool value) async {
+    final auth = context.read<AuthController>().service;
+    final next = {...?_privacy, 'quiet_hours_enabled': value};
+    final updated = await auth.updatePrivacy(next);
+    setState(() => _privacy = updated);
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthController>().user;
@@ -118,6 +125,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: const Text('Read receipts'),
                     value: _privacy?['read_receipts_enabled'] as bool? ?? true,
                     onChanged: _privacy == null ? null : _toggleReceipts,
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    title: const Text('Quiet hours'),
+                    subtitle: const Text('Silence push notifications overnight (22:00–08:00 UTC default)'),
+                    value: _privacy?['quiet_hours_enabled'] as bool? ?? false,
+                    onChanged: _privacy == null ? null : _toggleQuietHours,
                   ),
                 ],
               ),

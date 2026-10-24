@@ -57,9 +57,14 @@ func (r *PrivacyRepo) EnsureDefault(ctx context.Context, userID string) error {
 func (r *PrivacyRepo) ByUser(ctx context.Context, userID string) (domain.PrivacySettings, error) {
 	var p domain.PrivacySettings
 	err := r.db.QueryRow(ctx, `
-		SELECT user_id, last_seen_visibility, read_receipts_enabled, profile_photo_visibility, add_permission, updated_at
+		SELECT user_id, last_seen_visibility, read_receipts_enabled, profile_photo_visibility, add_permission,
+			COALESCE(quiet_hours_enabled, false), COALESCE(quiet_hours_start, 1320), COALESCE(quiet_hours_end, 480),
+			updated_at
 		FROM privacy_settings WHERE user_id = $1
-	`, userID).Scan(&p.UserID, &p.LastSeenVisibility, &p.ReadReceiptsEnabled, &p.ProfilePhotoVisibility, &p.AddPermission, &p.UpdatedAt)
+	`, userID).Scan(
+		&p.UserID, &p.LastSeenVisibility, &p.ReadReceiptsEnabled, &p.ProfilePhotoVisibility, &p.AddPermission,
+		&p.QuietHoursEnabled, &p.QuietHoursStart, &p.QuietHoursEnd, &p.UpdatedAt,
+	)
 	return p, err
 }
 
@@ -71,8 +76,12 @@ func (r *PrivacyRepo) Update(ctx context.Context, p domain.PrivacySettings) erro
 			read_receipts_enabled = $3,
 			profile_photo_visibility = $4,
 			add_permission = $5,
-			updated_at = $6
+			quiet_hours_enabled = $6,
+			quiet_hours_start = $7,
+			quiet_hours_end = $8,
+			updated_at = $9
 		WHERE user_id = $1
-	`, p.UserID, p.LastSeenVisibility, p.ReadReceiptsEnabled, p.ProfilePhotoVisibility, p.AddPermission, p.UpdatedAt)
+	`, p.UserID, p.LastSeenVisibility, p.ReadReceiptsEnabled, p.ProfilePhotoVisibility, p.AddPermission,
+		p.QuietHoursEnabled, p.QuietHoursStart, p.QuietHoursEnd, p.UpdatedAt)
 	return err
 }

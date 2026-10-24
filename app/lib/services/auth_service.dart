@@ -101,6 +101,9 @@ class AuthService {
   Future<void> signOut() async {
     try {
       if (accessToken != null) {
+        try {
+          await _api.delete('/v1/push/tokens');
+        } catch (_) {}
         await _api.post('/v1/auth/logout');
       }
     } catch (_) {}

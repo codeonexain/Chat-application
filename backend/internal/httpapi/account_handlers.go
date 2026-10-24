@@ -20,6 +20,9 @@ type privacyPatch struct {
 	ReadReceiptsEnabled    *bool  `json:"read_receipts_enabled"`
 	ProfilePhotoVisibility string `json:"profile_photo_visibility"`
 	AddPermission          string `json:"add_permission"`
+	QuietHoursEnabled      *bool  `json:"quiet_hours_enabled"`
+	QuietHoursStart        *int   `json:"quiet_hours_start"`
+	QuietHoursEnd          *int   `json:"quiet_hours_end"`
 }
 
 type blockBody struct {
@@ -87,6 +90,15 @@ func handlePatchPrivacy(acct *service.AccountService) http.HandlerFunc {
 		}
 		if req.ReadReceiptsEnabled != nil {
 			cur.ReadReceiptsEnabled = *req.ReadReceiptsEnabled
+		}
+		if req.QuietHoursEnabled != nil {
+			cur.QuietHoursEnabled = *req.QuietHoursEnabled
+		}
+		if req.QuietHoursStart != nil {
+			cur.QuietHoursStart = *req.QuietHoursStart
+		}
+		if req.QuietHoursEnd != nil {
+			cur.QuietHoursEnd = *req.QuietHoursEnd
 		}
 		p, err := acct.UpdatePrivacy(r.Context(), cur)
 		if err != nil {

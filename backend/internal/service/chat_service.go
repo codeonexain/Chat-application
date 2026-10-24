@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/relay/chat/internal/domain"
 	"github.com/relay/chat/internal/platform/objectstore"
+	"github.com/relay/chat/internal/platform/push"
 	"github.com/relay/chat/internal/platform/queue"
 	"github.com/relay/chat/internal/realtime"
 	"github.com/relay/chat/internal/repository"
@@ -344,6 +345,18 @@ func (s *ChatService) notifyOffline(ctx context.Context, conversationID, senderI
 		if muted, _ := s.chat.IsMuted(ctx, conversationID, mid); muted {
 			continue
 		}
+		if s.privacy != nil {
+			priv, err := s.privacy.ByUser(ctx, mid)
+			if err == nil && priv.QuietHoursEnabled {
+				tz := "UTC"
+				if u, err := s.users.ByID(ctx, mid); err == nil && u.Timezone != "" {
+					tz = u.Timezone
+				}
+				if push.InQuietHours(priv, tz, time.Now().UTC()) {
+					continue
+				}
+			}
+		}
 		online := false
 		if s.hub != nil && s.hub.IsOnline(mid) {
 			online = true
@@ -356,6 +369,7 @@ func (s *ChatService) notifyOffline(ctx context.Context, conversationID, senderI
 		if online {
 			continue
 		}
+		// E2EE-safe: never put plaintext message body in push payload.
 		payload, _ := json.Marshal(map[string]string{
 			"user_id":         mid,
 			"conversation_id": conversationID,

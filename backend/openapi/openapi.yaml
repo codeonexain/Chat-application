@@ -1,10 +1,10 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 0.9.0
+  version: 1.0.0
   description: |
-    Relay chat backend. Messaging, home/inbox (archive filter, mark-unread, search),
-    media, groups, polls, calls history, Signal E2EE, P8 export/reports.
+    Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
+    push (FCM/APNs, quiet hours, retry/DLQ), Signal E2EE, P8 export/reports.
 servers:
   - url: http://localhost:8080
 tags:
@@ -884,10 +884,26 @@ paths:
   /v1/push/tokens:
     post:
       tags: [chat]
-      summary: Register push token
+      summary: Register push token for the current device
       security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, token]
+              properties:
+                provider: { type: string, enum: [fcm, apns, web] }
+                token: { type: string }
       responses:
         "200": { description: Registered }
+    delete:
+      tags: [chat]
+      summary: Unregister push token for the current device
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Unregistered }
   /v1/devices/me/keys:
     put:
       tags: [chat]
@@ -1183,6 +1199,13 @@ components:
         read_receipts_enabled: { type: boolean }
         profile_photo_visibility: { type: string, enum: [everyone, contacts, nobody] }
         add_permission: { type: string, enum: [everyone, contacts] }
+        quiet_hours_enabled: { type: boolean }
+        quiet_hours_start:
+          type: integer
+          description: Minutes from midnight in user timezone (0–1439)
+        quiet_hours_end:
+          type: integer
+          description: Minutes from midnight; window may wrap past midnight
         updated_at: { type: string, format: date-time }
     Message:
       type: object

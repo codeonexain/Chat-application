@@ -65,6 +65,9 @@ func (s *AccountService) UpdatePrivacy(ctx context.Context, p domain.PrivacySett
 		!oneOf(p.AddPermission, "everyone", "contacts") {
 		return domain.PrivacySettings{}, ErrValidation
 	}
+	if p.QuietHoursStart < 0 || p.QuietHoursStart >= 1440 || p.QuietHoursEnd < 0 || p.QuietHoursEnd >= 1440 {
+		return domain.PrivacySettings{}, ErrValidation
+	}
 	if err := s.privacy.Update(ctx, p); err != nil {
 		return domain.PrivacySettings{}, err
 	}

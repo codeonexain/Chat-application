@@ -132,6 +132,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				if deps.Push != nil {
 					r.Post("/push/tokens", handlePushRegister(deps.Push))
+					r.Delete("/push/tokens", handlePushUnregister(deps.Push))
 				}
 				if deps.E2EE != nil {
 					r.Put("/devices/me/keys", handleE2EEBundlePut(deps.E2EE))

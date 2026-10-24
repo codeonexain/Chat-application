@@ -39,6 +39,9 @@ type PrivacySettings struct {
 	ReadReceiptsEnabled    bool      `json:"read_receipts_enabled"`
 	ProfilePhotoVisibility string    `json:"profile_photo_visibility"`
 	AddPermission          string    `json:"add_permission"`
+	QuietHoursEnabled      bool      `json:"quiet_hours_enabled"`
+	QuietHoursStart        int       `json:"quiet_hours_start"` // minutes from midnight in user TZ
+	QuietHoursEnd          int       `json:"quiet_hours_end"`
 	UpdatedAt              time.Time `json:"updated_at"`
 }
 

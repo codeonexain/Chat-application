@@ -370,6 +370,10 @@ class ChatApi {
     });
   }
 
+  Future<void> unregisterPush() async {
+    await _api.delete('/v1/push/tokens');
+  }
+
   Future<List<Map<String, dynamic>>> statusFeed() async {
     final res = await _api.get('/v1/status');
     return (res['statuses'] as List<dynamic>? ?? [])

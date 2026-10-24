@@ -335,6 +335,16 @@ func handlePushRegister(push *service.PushService) http.HandlerFunc {
 	}
 }
 
+func handlePushUnregister(push *service.PushService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := push.Unregister(r.Context(), DeviceID(r.Context())); err != nil {
+			writeError(w, r, mustLogger(r), mapServiceErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
 func handleE2EEBundlePut(e2ee *service.E2EEService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var b domain.DeviceKeyBundle

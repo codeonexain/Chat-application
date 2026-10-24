@@ -15,14 +15,15 @@ class SessionBootstrap {
     required String deviceId,
   }) async {
     await Future.wait([
-      _registerPush(),
+      _registerPush(deviceId),
       _installE2ee(userId, deviceId),
     ]);
   }
 
-  Future<void> _registerPush() async {
+  Future<void> _registerPush(String deviceId) async {
     try {
-      final token = 'relay-dev-${DateTime.now().millisecondsSinceEpoch}';
+      // Stable device-scoped placeholder until firebase_messaging is wired with real FCM.
+      final token = 'relay-dev-$deviceId';
       await _api.registerPush(kIsWeb ? 'web' : 'fcm', token);
     } catch (e) {
       debugPrint('push register skipped: $e');
