@@ -3,6 +3,8 @@
 WhatsApp-shaped messenger monorepo: **Flutter client** + **Go API**.  
 Identity is **email** (password + email OTP) — no phone number login.
 
+**Repository:** [github.com/Prism-x-inc/ChatApplication](https://github.com/Prism-x-inc/ChatApplication)
+
 | | |
 | --- | --- |
 | **API** | `1.6.0` |
