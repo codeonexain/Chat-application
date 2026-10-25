@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "1.6.0"
+const APIVersion = "1.7.0"
 
 type Dependencies struct {
 	Config       config.Config
@@ -35,6 +35,7 @@ type Dependencies struct {
 	Channels     *service.ChannelService
 	HighImpact   *service.HighImpactService
 	MediumImpact *service.MediumImpactService
+	Polish       *service.PolishService
 	Hub          *realtime.Hub
 	Presence     *realtime.PresenceStore
 	Tickets      *wsticket.Store
@@ -259,6 +260,24 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Get("/stickers/mine", handleUserStickers(deps.MediumImpact))
 					r.Post("/stickers/mine", handleUserStickerCreate(deps.MediumImpact))
 					r.Get("/stickers/suggest", handleStickerSuggest(deps.MediumImpact))
+				}
+				if deps.Polish != nil {
+					r.Get("/conversations/{id}/privacy", handlePrivacyGet(deps.Polish))
+					r.Put("/conversations/{id}/privacy", handlePrivacySet(deps.Polish))
+					r.Get("/theme-presets", handleThemePresets(deps.Polish))
+					r.Post("/conversations/{id}/theme/preset", handleThemeApply(deps.Polish))
+					r.Post("/transfer/create", handleTransferCreate(deps.Polish))
+					r.Post("/transfer/redeem", handleTransferRedeem(deps.Polish))
+					r.Get("/conversations/{id}/highlights", handleHighlights(deps.Polish))
+					r.Post("/conversations/{id}/highlights", handleHighlightAdd(deps.Polish))
+					r.Delete("/conversations/{id}/highlights/{highlightId}", handleHighlightRemove(deps.Polish))
+					r.Get("/conversations/{id}/online", handleGroupOnline(deps.Polish))
+					r.Post("/messages/{messageId}/view-once/open", handleViewOnceOpen(deps.Polish))
+					r.Get("/stickers/maker", handleStickerMakerList(deps.Polish))
+					r.Post("/stickers/maker", handleStickerMakerCreate(deps.Polish))
+					r.Get("/messages/{messageId}/poll/voters", handlePollVoters(deps.Polish))
+					r.Post("/messages/{messageId}/poll/create-group", handlePollCreateGroup(deps.Polish))
+					r.Post("/calls/{id}/missed-note/rich", handleRichMissedNote(deps.Polish))
 				}
 			})
 		})

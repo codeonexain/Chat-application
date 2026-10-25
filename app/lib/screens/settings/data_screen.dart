@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../services/chat_api.dart';
 import '../../state/auth_controller.dart';
 import '../../widgets/atmosphere_background.dart';
 import '../../widgets/relay_text_field.dart';
@@ -22,12 +23,15 @@ class DataScreen extends StatefulWidget {
 
 class _DataScreenState extends State<DataScreen> {
   final _password = TextEditingController();
+  final _transferCode = TextEditingController();
   String? _exportPath;
+  String? _transferHint;
   bool _busy = false;
 
   @override
   void dispose() {
     _password.dispose();
+    _transferCode.dispose();
     super.dispose();
   }
 
@@ -59,6 +63,99 @@ class _DataScreenState extends State<DataScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Export failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _createTransfer() async {
+    setState(() => _busy = true);
+    try {
+      final pack = await context.read<ChatApi>().createTransferPackage();
+      final code = pack['code'] as String? ?? '';
+      final hint = pack['code_hint'] as String? ?? '';
+      if (!mounted) return;
+      setState(() => _transferHint = 'Code $hint · expires ${pack['expires_at']}');
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Transfer code'),
+          content: SelectableText(
+            code.isEmpty
+                ? 'Package ${pack['id']} created'
+                : 'Enter this code on the other device:\n\n$code\n\n'
+                    'Restricted chats are skipped. This is JSON export/import, '
+                    'not a WhatsApp-style phone move.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Transfer failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _redeemTransfer() async {
+    final codeCtrl = _transferCode;
+    codeCtrl.clear();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Redeem transfer'),
+        content: TextField(
+          controller: codeCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Transfer code',
+            hintText: 'ABCDEF…',
+          ),
+          textCapitalization: TextCapitalization.characters,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Redeem'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final pack = await context.read<ChatApi>().redeemTransferPackage(
+            codeCtrl.text.trim(),
+            deviceLabel: 'flutter-${Platform.operatingSystem}',
+          );
+      if (!mounted) return;
+      final chats = (pack['payload'] as Map?)?['chats'];
+      final n = chats is List ? chats.length : 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Redeemed · $n chats in payload (status ${pack['status']})',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Redeem failed: $e')),
         );
       }
     } finally {
@@ -140,6 +237,21 @@ class _DataScreenState extends State<DataScreen> {
                       _exportPath ?? 'Download a JSON archive of your metadata',
                     ),
                     onTap: _busy ? null : _export,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.phonelink_setup_outlined),
+                    title: const Text('Create transfer package'),
+                    subtitle: Text(
+                      _transferHint ??
+                          'JSON chat package + redeem code (not phone-to-phone move)',
+                    ),
+                    onTap: _busy ? null : _createTransfer,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.qr_code_outlined),
+                    title: const Text('Redeem transfer code'),
+                    subtitle: const Text('Import package on this install'),
+                    onTap: _busy ? null : _redeemTransfer,
                   ),
                 ],
               ),

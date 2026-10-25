@@ -31,6 +31,10 @@ type ConversationTheme struct {
 	WallpaperKey   string    `json:"wallpaper_key"`
 	WallpaperURL   string    `json:"wallpaper_url"`
 	BubbleTint     string    `json:"bubble_tint"`
+	BubbleMine     string    `json:"bubble_mine,omitempty"`
+	BubbleTheirs   string    `json:"bubble_theirs,omitempty"`
+	Accent         string    `json:"accent,omitempty"`
+	Pattern        string    `json:"pattern,omitempty"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 

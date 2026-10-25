@@ -173,6 +173,9 @@ func main() {
 	medSvc := service.NewMediumImpactService(
 		repository.NewMediumImpactRepo(db), chatSvc, statusSvc, hiSvc, hub,
 	)
+	polishSvc := service.NewPolishService(
+		repository.NewPolishRepo(db), chatSvc, medSvc, presence, hub,
+	)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -197,6 +200,7 @@ func main() {
 		Channels:    channelSvc,
 		HighImpact:   hiSvc,
 		MediumImpact: medSvc,
+		Polish:       polishSvc,
 		Hub:          hub,
 		Presence:     presence,
 		Tickets:      tickets,

@@ -1,8 +1,8 @@
 # Relay — Implemented & Integrated Features
 
 **Product:** Relay (WhatsApp-shaped messenger, email identity — no phone)  
-**Clients:** Flutter (`app/`) · **API:** Go Chi (`backend/`) **v1.6.0**  
-**Migrations:** `001` → `022`  
+**Clients:** Flutter (`app/`) · **API:** Go Chi (`backend/`) **v1.7.0**  
+**Migrations:** `001` → `023`  
 **Last inventory:** 2026-10-25
 
 This document is the single inventory of what is **built and wired end-to-end** (API + Flutter), what is **API-only / stub**, and what is **intentionally out of scope**.
@@ -74,6 +74,17 @@ Shell navigation (WhatsApp-style): **Chats · Updates · Communities · Calls**.
 | Mute / unmute / pin / archive / clear / mark unread | ✅ | ✅ | Chat menu; home bulk select |
 | Disappearing messages timer | ✅ | ✅ | Chat info |
 | Polls create + vote | ✅ | ✅ | Chat ⋮ → Create poll |
+| Poll voters → **create group** | ✅ | ✅ | Long-press poll → Poll → create group |
+| **View-once** open/consume | ✅ | ✅ | Attach → View-once; tap bubble |
+| **Album** multi-photo (+ gallery) | ✅ | ✅ | Attach → Album; tap bubble |
+| **Scan document** (preview lite) | ✅ | ✅ | Attach → Scan (camera + preview) |
+| **Highlights** strip | ✅ | ✅ | Long-press → Highlight; chip strip |
+| **Group online count** | ✅ | ✅ | Group chat subtitle |
+| **Restricted / advanced chat privacy** | ✅ | ✅ | Chat info → Advanced chat privacy |
+| **Theme presets** (keys, not Meta AI) | ✅ | ✅ | Chat info → Chat theme |
+| **Sticker maker** (static/animated/avatar) | ✅ | ✅ | Attach → Sticker maker |
+| **Transfer package** (JSON + redeem code) | ✅ | ✅ | Settings → Storage and data |
+| **Rich missed-call notes** | ✅ | ✅ | Calls → long-press missed |
 | Link previews | ✅ | ✅ | Via API when sending URLs |
 | Per-chat **clear media** (hide via `message_hides`) | ✅ | ✅ | Chat info |
 | **On-device translate** (server pass-through + client dictionary stub) | ✅ stub | ✅ | Long-press → Translate |
@@ -216,7 +227,7 @@ Settings
 
 ## 13. API surface (high level)
 
-**Current OpenAPI version:** `1.6.0` (`backend/openapi/openapi.yaml`)
+**Current OpenAPI version:** `1.7.0` (`backend/openapi/openapi.yaml`)
 
 Major route groups:
 
@@ -228,9 +239,10 @@ Major route groups:
 - `/v1/status`, `/v1/calls`, `/v1/calls/group`, `/v1/calls/link*`  
 - `/v1/communities/*` (+ events, announcements)  
 - `/v1/channels/*` (+ post reactions)  
-- `/v1/stickers/*`, `/v1/gifs/search`  
+- `/v1/stickers/*`, `/v1/stickers/maker`, `/v1/gifs/search`  
 - `/v1/lists`, `/v1/scheduled/*`, `/v1/voice-rooms/*`  
 - `/v1/sync/companion`, `/v1/translate`, `/v1/conversations/{id}/clear-media`  
+- `/v1/theme-presets`, `/v1/transfer/*`, privacy / highlights / online / view-once / poll create-group  
 - `/v1/ws`, `/healthz`, `/readyz`, `/v1/meta`, `/openapi.yaml`, `/docs`
 
 ---
@@ -251,8 +263,9 @@ Major route groups:
 | 020 | Complete gaps (QR/camera, sticker images, …) |
 | **021** | **High-impact** (lists, schedule, events, voice rooms, group/link calls, reactions, sync cursors, …) |
 | **022** | **Medium-impact** (edit history, message info, themes, broadcast, location/contact/album, chat events, storage, export, missed-call notes, stickers) |
+| **023** | **Polish** (restricted privacy, theme presets, transfer packages, highlights, view-once opens, sticker maker, rich missed notes) |
 
-Apply through `022_medium_impact.sql` and restart the API for full **1.6.0** behavior. See `docs/phase-medium-impact.md`.
+Apply through `023_polish_pack.sql` and restart the API for full **1.7.0** behavior. See `docs/phase-polish.md`.
 
 ---
 
@@ -274,12 +287,12 @@ Apply through `022_medium_impact.sql` and restart the API for full **1.6.0** beh
 
 ## 16. How to verify locally
 
-1. Migrate DB through `021`.  
-2. Run API (`backend/cmd/api`) — check `GET /v1/meta` → `version: 1.5.0`.  
+1. Migrate DB through `023`.  
+2. Run API (`backend/cmd/api`) — check `GET /v1/meta` → `version: 1.7.0`.  
 3. Run Flutter `app/` against API base URL in `core/config.dart`.  
-4. Smoke: sign in (password or email OTP) → chat → call → Updates (status/channels) → Communities (event/announce) → Settings (accounts, scheduled, devices).
+4. Smoke: sign in (password or email OTP) → chat → call → Updates (status/channels) → Communities (event/announce) → Settings (accounts, scheduled, devices, transfer).
 
-Phase write-ups (incremental): `docs/phase-*.md`, especially `phase-high-impact.md`, `phase-email-channels.md`, `phase-gap.md`, `phase-settings-auth.md`, `phase-parity.md`.
+Phase write-ups (incremental): `docs/phase-*.md`, especially `phase-polish.md`, `phase-medium-impact.md`, `phase-high-impact.md`.
 
 ---
 
@@ -302,4 +315,4 @@ Phase write-ups (incremental): `docs/phase-*.md`, especially `phase-high-impact.
 | Translate / clear media | ✅ | ✅ | — |
 | Companion sync | ✅ | ✅ | Bootstrap |
 
-**Bottom line:** Relay is a WhatsApp-shaped email-identity messenger with chats, groups, media, E2EE path, WebRTC calling, status/channels, communities, high-impact organization/calling extras, and medium-impact polish (edit history, message info, themes, broadcast, location/contact/album, chat events, storage/export, missed-call notes) against API **1.6.0**.
+**Bottom line:** Relay is a WhatsApp-shaped email-identity messenger with chats, groups, media, E2EE path, WebRTC calling, status/channels, communities, high/medium impact extras, and **1.7 polish** (view-once/albums/scanner, sticker maker, rich missed notes, theme presets, JSON transfer, restricted chat, group online/highlights/poll→group) — wired, not WA-grade UX.

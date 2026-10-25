@@ -7,8 +7,8 @@ Identity is **email** (password + email OTP) — no phone number login.
 
 | | |
 | --- | --- |
-| **API** | `1.6.0` |
-| **Migrations** | `001` → `022` |
+| **API** | `1.7.0` |
+| **Migrations** | `001` → `023` |
 | **Clients** | Android / iOS / desktop / web (Flutter) |
 
 ```
@@ -48,7 +48,7 @@ cd backend
 cp .env.example .env          # if present
 docker compose up -d          # Postgres, Redis, NATS, MinIO
 go mod tidy
-go run ./cmd/migrate          # through 022
+go run ./cmd/migrate          # through 023
 go run ./cmd/seed             # optional demo data
 go run ./cmd/api              # :8080
 ```
@@ -59,7 +59,7 @@ Useful endpoints:
 | --- | --- |
 | `GET /healthz` | Liveness |
 | `GET /readyz` | Readiness |
-| `GET /v1/meta` | `version` / env (`1.6.0`) |
+| `GET /v1/meta` | `version` / env (`1.7.0`) |
 | `GET /openapi.yaml` | Spec |
 | `GET /docs` | Swagger UI |
 
@@ -100,7 +100,7 @@ Phone OTP is not part of this product.
 | [`docs/phase-*.md`](docs/) | Phase / slice write-ups (incl. high- & medium-impact) |
 | [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) | HTTP contract |
 
-Recent slices: `phase-high-impact.md` (021 / 1.5), `phase-medium-impact.md` (022 / 1.6).
+Recent slices: `phase-high-impact.md` (021 / 1.5), `phase-medium-impact.md` (022 / 1.6), `phase-polish.md` (023 / 1.7).
 
 ---
 

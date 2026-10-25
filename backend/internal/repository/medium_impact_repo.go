@@ -87,9 +87,14 @@ func (r *MediumImpactRepo) UpsertTheme(ctx context.Context, userID string, t dom
 func (r *MediumImpactRepo) GetTheme(ctx context.Context, userID, conversationID string) (domain.ConversationTheme, error) {
 	var t domain.ConversationTheme
 	err := r.db.QueryRow(ctx, `
-		SELECT conversation_id::text, wallpaper_key, wallpaper_url, bubble_tint, updated_at
+		SELECT conversation_id::text, wallpaper_key, wallpaper_url, bubble_tint,
+			COALESCE(bubble_mine, ''), COALESCE(bubble_theirs, ''),
+			COALESCE(accent, ''), COALESCE(pattern, ''), updated_at
 		FROM conversation_themes WHERE user_id = $1 AND conversation_id = $2
-	`, userID, conversationID).Scan(&t.ConversationID, &t.WallpaperKey, &t.WallpaperURL, &t.BubbleTint, &t.UpdatedAt)
+	`, userID, conversationID).Scan(
+		&t.ConversationID, &t.WallpaperKey, &t.WallpaperURL, &t.BubbleTint,
+		&t.BubbleMine, &t.BubbleTheirs, &t.Accent, &t.Pattern, &t.UpdatedAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ConversationTheme{
 			ConversationID: conversationID, WallpaperKey: "default",

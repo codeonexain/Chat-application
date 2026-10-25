@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme/app_colors.dart';
 import '../../models/conversation.dart';
 import '../../models/group_member.dart';
 import '../../services/chat_api.dart';
@@ -205,28 +206,74 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     ListTile(
                       leading: const Icon(Icons.wallpaper_outlined),
                       title: const Text('Chat theme'),
+                      subtitle: const Text('Preset keys (not Meta AI themes)'),
                       onTap: () async {
                         final api = context.read<ChatApi>();
+                        List<Map<String, dynamic>> presets = [];
+                        try {
+                          presets = await api.themePresets();
+                        } catch (_) {}
+                        if (!context.mounted) return;
                         final key = await showModalBottomSheet<String>(
                           context: context,
                           builder: (ctx) => SafeArea(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
+                            child: ListView(
+                              shrinkWrap: true,
                               children: [
-                                for (final k in ['default', 'dusk', 'paper', 'ocean'])
-                                  ListTile(
-                                    title: Text(k),
-                                    onTap: () => Navigator.pop(ctx, k),
+                                if (presets.isEmpty)
+                                  for (final k in [
+                                    'default',
+                                    'dusk',
+                                    'paper',
+                                    'ocean',
+                                    'forest',
+                                    'midnight',
+                                    'coral',
+                                    'slate',
+                                  ])
+                                    ListTile(
+                                      title: Text(k),
+                                      onTap: () => Navigator.pop(ctx, k),
+                                    )
+                                else
+                                  ...presets.map(
+                                    (p) => ListTile(
+                                      title: Text(p['name'] as String? ?? p['key'] as String? ?? ''),
+                                      subtitle: Text(
+                                        '${p['key']} · ${p['pattern'] ?? ''}',
+                                      ),
+                                      trailing: Container(
+                                        width: 18,
+                                        height: 18,
+                                        decoration: BoxDecoration(
+                                          color: _parseHex(
+                                            p['accent'] as String? ?? '',
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      onTap: () => Navigator.pop(
+                                        ctx,
+                                        p['key'] as String?,
+                                      ),
+                                    ),
                                   ),
                               ],
                             ),
                           ),
                         );
                         if (key == null) return;
-                        await api.setTheme(
-                          widget.conversation.id,
-                          wallpaperKey: key,
-                        );
+                        try {
+                          await api.applyThemePreset(
+                            widget.conversation.id,
+                            key,
+                          );
+                        } catch (_) {
+                          await api.setTheme(
+                            widget.conversation.id,
+                            wallpaperKey: key,
+                          );
+                        }
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(content: Text('Theme: $key')),
@@ -234,19 +281,47 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                       },
                     ),
                     ListTile(
+                      leading: const Icon(Icons.lock_outline),
+                      title: const Text('Advanced chat privacy'),
+                      subtitle: const Text(
+                        'Restricted: no export / linked / AI',
+                      ),
+                      onTap: () => _editPrivacy(context),
+                    ),
+                    ListTile(
                       leading: const Icon(Icons.ios_share_outlined),
                       title: const Text('Export chat'),
-                      subtitle: const Text('Transfer lite (JSON export)'),
+                      subtitle: const Text('JSON export (blocked if restricted)'),
                       onTap: () async {
-                        final exp = await context
-                            .read<ChatApi>()
-                            .exportChat(widget.conversation.id);
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Export ${exp['id']} ready'),
-                          ),
-                        );
+                        final api = context.read<ChatApi>();
+                        try {
+                          final priv = await api.getConversationPrivacy(
+                            widget.conversation.id,
+                          );
+                          if (priv['restricted'] == true ||
+                              priv['block_export'] == true) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Export blocked by chat privacy'),
+                              ),
+                            );
+                            return;
+                          }
+                          final exp =
+                              await api.exportChat(widget.conversation.id);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Export ${exp['id']} ready'),
+                            ),
+                          );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('$e')),
+                          );
+                        }
                       },
                     ),
                     ListTile(
@@ -594,6 +669,120 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Color _parseHex(String hex) {
+    final h = hex.replaceAll('#', '');
+    if (h.length < 6) return AppColors.signal;
+    try {
+      return Color(int.parse('FF$h', radix: 16));
+    } catch (_) {
+      return AppColors.signal;
+    }
+  }
+
+  Future<void> _editPrivacy(BuildContext context) async {
+    final api = context.read<ChatApi>();
+    Map<String, dynamic> priv = {};
+    try {
+      priv = await api.getConversationPrivacy(widget.conversation.id);
+    } catch (_) {}
+    if (!context.mounted) return;
+    var restricted = priv['restricted'] == true;
+    var blockExport = priv['block_export'] == true;
+    var blockLinked = priv['block_linked_devices'] == true;
+    var disableAi = priv['disable_ai'] == true;
+    var preventSave = priv['prevent_gallery_save'] == true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            return AlertDialog(
+              title: const Text('Chat privacy'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SwitchListTile(
+                      title: const Text('Restricted chat'),
+                      subtitle: const Text(
+                        'Forces no export, no linked devices, no AI',
+                      ),
+                      value: restricted,
+                      onChanged: (v) => setLocal(() {
+                        restricted = v;
+                        if (v) {
+                          blockExport = true;
+                          blockLinked = true;
+                          disableAi = true;
+                          preventSave = true;
+                        }
+                      }),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Block export'),
+                      value: blockExport,
+                      onChanged: restricted
+                          ? null
+                          : (v) => setLocal(() => blockExport = v),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Block linked devices'),
+                      value: blockLinked,
+                      onChanged: restricted
+                          ? null
+                          : (v) => setLocal(() => blockLinked = v),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Disable AI'),
+                      value: disableAi,
+                      onChanged: restricted
+                          ? null
+                          : (v) => setLocal(() => disableAi = v),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Prevent gallery save'),
+                      value: preventSave,
+                      onChanged: restricted
+                          ? null
+                          : (v) => setLocal(() => preventSave = v),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (ok != true || !context.mounted) return;
+    await api.setConversationPrivacy(
+      widget.conversation.id,
+      restricted: restricted,
+      blockExport: blockExport,
+      blockLinkedDevices: blockLinked,
+      disableAi: disableAi,
+      preventGallerySave: preventSave,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          restricted ? 'Restricted chat on' : 'Privacy updated',
         ),
       ),
     );

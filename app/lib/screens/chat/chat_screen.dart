@@ -21,8 +21,11 @@ import '../../widgets/incoming_call_banner.dart';
 import '../../widgets/message_bubble.dart';
 import '../../widgets/sticker_gif_picker.dart';
 import '../calls/active_call_screen.dart';
+import 'album_viewer_screen.dart';
 import 'chat_info_screen.dart';
 import 'scheduled_screen.dart';
+import 'sticker_maker_screen.dart';
+import 'view_once_viewer_screen.dart';
 import 'voice_room_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -41,15 +44,78 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _showEmoji = false;
   bool _searching = false;
   Timer? _typingTimer;
+  Timer? _onlineTimer;
+  List<Map<String, dynamic>> _highlights = [];
+  String? _onlineLabel;
+  Color? _bubbleMine;
+  Color? _bubbleTheirs;
+  bool _blockExport = false;
+  bool _disableAi = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPolish());
+    if (widget.conversation.isGroup) {
+      _onlineTimer = Timer.periodic(
+        const Duration(seconds: 20),
+        (_) => _refreshOnline(),
+      );
+    }
+  }
 
   @override
   void dispose() {
     _typingTimer?.cancel();
+    _onlineTimer?.cancel();
     context.read<ChatController>().sendTyping(false);
     _composer.dispose();
     _scroll.dispose();
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadPolish() async {
+    final api = context.read<ChatController>().api;
+    final id = widget.conversation.id;
+    try {
+      final hl = await api.listHighlights(id);
+      final theme = await api.getTheme(id);
+      final priv = await api.getConversationPrivacy(id);
+      Color? mine;
+      Color? theirs;
+      final bm = theme['bubble_mine'] as String? ?? '';
+      final bt = theme['bubble_theirs'] as String? ?? '';
+      if (bm.startsWith('#') && bm.length >= 7) {
+        mine = Color(int.parse('FF${bm.substring(1)}', radix: 16));
+      }
+      if (bt.startsWith('#') && bt.length >= 7) {
+        theirs = Color(int.parse('FF${bt.substring(1)}', radix: 16));
+      }
+      if (!mounted) return;
+      setState(() {
+        _highlights = hl;
+        _bubbleMine = mine;
+        _bubbleTheirs = theirs;
+        _blockExport = priv['block_export'] == true || priv['restricted'] == true;
+        _disableAi = priv['disable_ai'] == true || priv['restricted'] == true;
+      });
+    } catch (_) {}
+    await _refreshOnline();
+  }
+
+  Future<void> _refreshOnline() async {
+    if (!widget.conversation.isGroup || !mounted) return;
+    try {
+      final o = await context.read<ChatController>().api.groupOnline(
+            widget.conversation.id,
+          );
+      if (!mounted) return;
+      setState(() {
+        _onlineLabel =
+            '${o['online_count'] ?? 0} online · ${o['member_count'] ?? 0} members';
+      });
+    } catch (_) {}
   }
 
   void _onComposerChanged(String _) {
@@ -159,11 +225,23 @@ class _ChatScreenState extends State<ChatScreen> {
                 onTap: () => Navigator.pop(context, 'copy'),
               ),
               if (message.body.isNotEmpty &&
-                  !message.deletedForEveryone)
+                  !message.deletedForEveryone &&
+                  !_disableAi)
                 ListTile(
                   leading: const Icon(Icons.translate_rounded),
                   title: const Text('Translate'),
                   onTap: () => Navigator.pop(context, 'translate'),
+                ),
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('Highlight'),
+                onTap: () => Navigator.pop(context, 'highlight'),
+              ),
+              if (message.messageType == 'poll')
+                ListTile(
+                  leading: const Icon(Icons.group_add_outlined),
+                  title: const Text('Poll → create group'),
+                  onTap: () => Navigator.pop(context, 'poll_group'),
                 ),
               if (message.mine)
                 ListTile(
@@ -213,7 +291,17 @@ class _ChatScreenState extends State<ChatScreen> {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: message.body));
       case 'translate':
-        await _translateMessage(message);
+        if (_disableAi) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('AI disabled in restricted chat')),
+          );
+        } else {
+          await _translateMessage(message);
+        }
+      case 'highlight':
+        await _addHighlight(message);
+      case 'poll_group':
+        await _pollCreateGroup(message);
       case 'info':
         await _showMessageInfo(message);
       case 'me':
@@ -388,6 +476,11 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () => Navigator.pop(context, 'sticker'),
             ),
             ListTile(
+              leading: const Icon(Icons.brush_outlined),
+              title: const Text('Sticker maker'),
+              onTap: () => Navigator.pop(context, 'sticker_maker'),
+            ),
+            ListTile(
               leading: const Icon(Icons.location_on_outlined),
               title: const Text('Location'),
               onTap: () => Navigator.pop(context, 'location'),
@@ -473,13 +566,53 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       return;
     }
+    if (choice == 'sticker_maker') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const StickerMakerScreen()),
+      );
+      return;
+    }
     if (choice == 'record') {
       await _recordVoice(auth.user!.id);
       return;
     }
     if (choice == 'album') {
       final xs = await ImagePicker().pickMultiImage();
-      if (xs.isEmpty) return;
+      if (xs.isEmpty || !mounted) return;
+      final captionCtrl = TextEditingController(text: 'Album');
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Album · ${xs.length} photos'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Preview: ${xs.length} selected (max 10 sent).',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: captionCtrl,
+                decoration: const InputDecoration(labelText: 'Caption'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Send album'),
+            ),
+          ],
+        ),
+      );
+      final caption = captionCtrl.text.trim();
+      captionCtrl.dispose();
+      if (ok != true || !mounted) return;
       final ids = <String>[];
       for (final x in xs.take(10)) {
         final mid = await api.uploadLocalFile(File(x.path), 'image/jpeg');
@@ -489,7 +622,7 @@ class _ChatScreenState extends State<ChatScreen> {
         conversationId: widget.conversation.id,
         myUserId: auth.user!.id,
         mediaIds: ids,
-        caption: 'Album',
+        caption: caption.isEmpty ? 'Album' : caption,
       );
       await chat.refreshActive(auth.user!.id);
       return;
@@ -498,7 +631,44 @@ class _ChatScreenState extends State<ChatScreen> {
       final x = await ImagePicker().pickImage(
         source: choice == 'scan' ? ImageSource.camera : ImageSource.gallery,
       );
-      if (x == null) return;
+      if (x == null || !mounted) return;
+      if (choice == 'scan') {
+        final keep = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Scan preview'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.file(
+                    File(x.path),
+                    height: 220,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Crop is lite: send as document or retake. '
+                  'No edge detection in this build.',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Retake'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Send scan'),
+              ),
+            ],
+          ),
+        );
+        if (keep != true) return;
+      }
       await chat.sendFile(
         userId: auth.user!.id,
         file: File(x.path),
@@ -622,6 +792,100 @@ class _ChatScreenState extends State<ChatScreen> {
     o2.dispose();
   }
 
+  Future<void> _addHighlight(ChatMessage message) async {
+    try {
+      await context.read<ChatController>().api.addHighlight(
+            widget.conversation.id,
+            message.id,
+            note: message.body.length > 40
+                ? '${message.body.substring(0, 40)}…'
+                : message.body,
+          );
+      await _loadPolish();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Added to highlights')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _pollCreateGroup(ChatMessage message) async {
+    final api = context.read<ChatController>().api;
+    try {
+      final voters = await api.pollVoters(message.id);
+      final options =
+          (voters['options'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      if (!mounted) return;
+      if (options.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No poll options / votes')),
+        );
+        return;
+      }
+      final picked = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const ListTile(
+                title: Text('Create group from option voters'),
+              ),
+              ...options.map(
+                (o) => ListTile(
+                  title: Text(o['label'] as String? ?? 'Option'),
+                  subtitle: Text('${o['votes'] ?? 0} votes'),
+                  onTap: () => Navigator.pop(ctx, o),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (picked == null || !mounted) return;
+      final conv = await api.createGroupFromPoll(
+        messageId: message.id,
+        optionId: picked['option_id'] as String,
+        title: 'Poll: ${picked['label'] ?? ''}',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Group created: ${conv['title'] ?? conv['id']}'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _onMessageTap(ChatMessage message) async {
+    if (message.viewOnce && !message.deletedForEveryone) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ViewOnceViewerScreen(message: message),
+        ),
+      );
+      if (!mounted) return;
+      final user = context.read<AuthController>().user;
+      if (user != null) {
+        await context.read<ChatController>().refreshActive(user.id);
+      }
+      return;
+    }
+    if (message.messageType == 'album') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AlbumViewerScreen(message: message),
+        ),
+      );
+    }
+  }
+
   Future<void> _editMessage(ChatMessage message) async {
     final controller = TextEditingController(text: message.body);
     final next = await showDialog<String>(
@@ -667,7 +931,9 @@ class _ChatScreenState extends State<ChatScreen> {
         .join();
     final subtitle = chat.typingUserId != null
         ? 'typing…'
-        : (chat.peerPresenceLabel ?? '');
+        : (widget.conversation.isGroup
+            ? (_onlineLabel ?? chat.peerPresenceLabel ?? '')
+            : (chat.peerPresenceLabel ?? ''));
 
     return Scaffold(
       body: AtmosphereBackground(
@@ -709,9 +975,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                   style:
                                       Theme.of(context).textTheme.titleMedium,
                                 ),
-                                if (subtitle.isNotEmpty)
+                                if (subtitle.isNotEmpty || _blockExport)
                                   Text(
-                                    subtitle,
+                                    [
+                                      if (subtitle.isNotEmpty) subtitle,
+                                      if (_blockExport) 'restricted',
+                                    ].join(' · '),
                                     style: Theme.of(context)
                                         .textTheme
                                         .bodySmall
@@ -893,6 +1162,47 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ),
+            if (_highlights.isNotEmpty)
+              SizedBox(
+                height: 52,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  itemCount: _highlights.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (ctx, i) {
+                    final h = _highlights[i];
+                    return InputChip(
+                      avatar: const Icon(Icons.auto_awesome, size: 16),
+                      label: Text(
+                        (h['note'] as String?)?.isNotEmpty == true
+                            ? h['note'] as String
+                            : (h['body_preview'] as String? ?? 'Highlight'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Highlight · ${h['message_id']}',
+                            ),
+                          ),
+                        );
+                      },
+                      onDeleted: () async {
+                        try {
+                          await context.read<ChatController>().api.removeHighlight(
+                                widget.conversation.id,
+                                h['id'] as String,
+                              );
+                          await _loadPolish();
+                        } catch (_) {}
+                      },
+                    );
+                  },
+                ),
+              ),
             Expanded(
               child: RefreshIndicator(
                 color: AppColors.signal,
@@ -901,6 +1211,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   if (user != null) {
                     await context.read<ChatController>().refreshActive(user.id);
                   }
+                  await _loadPolish();
                 },
                 child: ListView.builder(
                   controller: _scroll,
@@ -912,7 +1223,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     return MessageBubble(
                       message: message,
                       mine: message.mine,
+                      bubbleMineColor: _bubbleMine,
+                      bubbleTheirsColor: _bubbleTheirs,
                       onLongPress: () => _onMessageLongPress(message),
+                      onTap: () => _onMessageTap(message),
                     );
                   },
                 ),

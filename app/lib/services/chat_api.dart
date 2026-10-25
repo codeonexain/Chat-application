@@ -1002,4 +1002,139 @@ class ChatApi {
       if (mediaId != null) 'media_id': mediaId,
     });
   }
+
+  // --- Polish pack (API 1.7) ---
+
+  Future<Map<String, dynamic>> getConversationPrivacy(String conversationId) async {
+    return _api.get('/v1/conversations/$conversationId/privacy');
+  }
+
+  Future<Map<String, dynamic>> setConversationPrivacy(
+    String conversationId, {
+    bool restricted = false,
+    bool blockExport = false,
+    bool blockLinkedDevices = false,
+    bool disableAi = false,
+    bool preventGallerySave = false,
+  }) async {
+    return _api.put('/v1/conversations/$conversationId/privacy', {
+      'restricted': restricted,
+      'block_export': blockExport,
+      'block_linked_devices': blockLinkedDevices,
+      'disable_ai': disableAi,
+      'prevent_gallery_save': preventGallerySave,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> themePresets() async {
+    final res = await _api.get('/v1/theme-presets');
+    return (res['presets'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> applyThemePreset(
+    String conversationId,
+    String key,
+  ) async {
+    return _api.post('/v1/conversations/$conversationId/theme/preset', {
+      'key': key,
+    });
+  }
+
+  Future<Map<String, dynamic>> createTransferPackage() async {
+    return _api.post('/v1/transfer/create', {});
+  }
+
+  Future<Map<String, dynamic>> redeemTransferPackage(
+    String code, {
+    String deviceLabel = 'imported-device',
+  }) async {
+    return _api.post('/v1/transfer/redeem', {
+      'code': code,
+      'device_label': deviceLabel,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listHighlights(String conversationId) async {
+    final res = await _api.get('/v1/conversations/$conversationId/highlights');
+    return (res['highlights'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> addHighlight(
+    String conversationId,
+    String messageId, {
+    String note = '',
+  }) async {
+    return _api.post('/v1/conversations/$conversationId/highlights', {
+      'message_id': messageId,
+      'note': note,
+    });
+  }
+
+  Future<void> removeHighlight(String conversationId, String highlightId) async {
+    await _api.delete(
+      '/v1/conversations/$conversationId/highlights/$highlightId',
+    );
+  }
+
+  Future<Map<String, dynamic>> groupOnline(String conversationId) async {
+    return _api.get('/v1/conversations/$conversationId/online');
+  }
+
+  Future<Map<String, dynamic>> openViewOnce(String messageId) async {
+    return _api.post('/v1/messages/$messageId/view-once/open', {});
+  }
+
+  Future<List<Map<String, dynamic>>> stickerMakerItems() async {
+    final res = await _api.get('/v1/stickers/maker');
+    return (res['items'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createStickerMaker({
+    String kind = 'static',
+    String emoji = '✨',
+    String imageUrl = '',
+    String? sourceMediaId,
+    int frames = 1,
+  }) async {
+    return _api.post('/v1/stickers/maker', {
+      'kind': kind,
+      'emoji': emoji,
+      'image_url': imageUrl,
+      if (sourceMediaId != null) 'source_media_id': sourceMediaId,
+      'frames': frames,
+    });
+  }
+
+  Future<Map<String, dynamic>> pollVoters(String messageId) async {
+    return _api.get('/v1/messages/$messageId/poll/voters');
+  }
+
+  Future<Map<String, dynamic>> createGroupFromPoll({
+    required String messageId,
+    required String optionId,
+    String title = '',
+  }) async {
+    return _api.post('/v1/messages/$messageId/poll/create-group', {
+      'option_id': optionId,
+      'title': title,
+    });
+  }
+
+  Future<Map<String, dynamic>> leaveRichMissedCallNote({
+    required String callId,
+    required String kind,
+    String body = '',
+    String? mediaId,
+    int durationMs = 0,
+    String transcript = '',
+  }) async {
+    return _api.post('/v1/calls/$callId/missed-note/rich', {
+      'kind': kind,
+      'body': body,
+      if (mediaId != null) 'media_id': mediaId,
+      'duration_ms': durationMs,
+      'transcript': transcript,
+    });
+  }
 }

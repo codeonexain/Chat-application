@@ -14,11 +14,17 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     required this.mine,
     this.onLongPress,
+    this.onTap,
+    this.bubbleMineColor,
+    this.bubbleTheirsColor,
   });
 
   final ChatMessage message;
   final bool mine;
   final VoidCallback? onLongPress;
+  final VoidCallback? onTap;
+  final Color? bubbleMineColor;
+  final Color? bubbleTheirsColor;
 
   bool get _isImage {
     final ct = message.mediaContentType ?? '';
@@ -92,11 +98,14 @@ class MessageBubble extends StatelessWidget {
         ),
         child: GestureDetector(
           onLongPress: onLongPress,
+          onTap: onTap,
           child: Container(
             margin: const EdgeInsets.symmetric(vertical: 4),
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
             decoration: BoxDecoration(
-              color: mine ? AppColors.bubbleMine : AppColors.bubbleTheirs,
+              color: mine
+                  ? (bubbleMineColor ?? AppColors.bubbleMine)
+                  : (bubbleTheirsColor ?? AppColors.bubbleTheirs),
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(18),
                 topRight: const Radius.circular(18),
@@ -113,6 +122,43 @@ class MessageBubble extends StatelessWidget {
               crossAxisAlignment:
                   mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
+                if (message.viewOnce && !deleted)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.visibility_outlined,
+                          size: 16,
+                          color: AppColors.signal,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          mine ? 'View once · sent' : 'View once · tap to open',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: AppColors.signal,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!deleted && message.messageType == 'album')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.photo_library_outlined, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Album · tap to browse',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
+                  ),
                 if (message.forwarded)
                   Text(
                     'Forwarded',

@@ -100,24 +100,7 @@ class _CallsScreenState extends State<CallsScreen> {
                             if (c.status != 'missed' && c.status != 'rejected') {
                               return;
                             }
-                            final api = context.read<ChatApi>();
-                            final messenger = ScaffoldMessenger.of(context);
-                            try {
-                              await api.leaveMissedCallNote(
-                                callId: c.id,
-                                kind: c.kind == 'video' ? 'video' : 'voice',
-                                body: 'Missed you — leave a note',
-                              );
-                              messenger.showSnackBar(
-                                const SnackBar(
-                                  content: Text('Missed-call note left'),
-                                ),
-                              );
-                            } catch (e) {
-                              messenger.showSnackBar(
-                                SnackBar(content: Text('$e')),
-                              );
-                            }
+                            await _leaveRichMissedNote(context, c.id, c.kind);
                           },
                         );
                       },
@@ -137,5 +120,85 @@ class _CallsScreenState extends State<CallsScreen> {
     if (match.isNotEmpty) return match.first.title;
     if (peerId.isNotEmpty) return peerId.substring(0, 8);
     return 'Call';
+  }
+
+  Future<void> _leaveRichMissedNote(
+    BuildContext context,
+    String callId,
+    String callKind,
+  ) async {
+    final body = TextEditingController(text: 'Missed you — leave a note');
+    final transcript = TextEditingController();
+    final kind = callKind == 'video' ? 'video' : 'voice';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Missed $kind note'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: body,
+              decoration: const InputDecoration(labelText: 'Note'),
+              maxLines: 2,
+            ),
+            TextField(
+              controller: transcript,
+              decoration: const InputDecoration(
+                labelText: 'Transcript (optional)',
+                hintText: 'Client-side caption for voice/video note',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Rich note: duration metadata + transcript. Record media via chat attachment if needed.',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Send note'),
+          ),
+        ],
+      ),
+    );
+    final noteBody = body.text.trim();
+    final noteTranscript = transcript.text.trim();
+    body.dispose();
+    transcript.dispose();
+    if (ok != true || !context.mounted) return;
+    final api = context.read<ChatApi>();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await api.leaveRichMissedCallNote(
+        callId: callId,
+        kind: kind,
+        body: noteBody.isEmpty ? 'Missed you' : noteBody,
+        durationMs: kind == 'voice' ? 15000 : 8000,
+        transcript: noteTranscript,
+      );
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Rich missed-call note left')),
+      );
+    } catch (e) {
+      try {
+        await api.leaveMissedCallNote(
+          callId: callId,
+          kind: kind,
+          body: noteBody.isEmpty ? 'Missed you' : noteBody,
+        );
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Missed-call note left')),
+        );
+      } catch (e2) {
+        messenger.showSnackBar(SnackBar(content: Text('$e2')));
+      }
+    }
   }
 }
