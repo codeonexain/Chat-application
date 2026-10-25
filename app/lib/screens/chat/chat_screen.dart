@@ -22,6 +22,8 @@ import '../../widgets/message_bubble.dart';
 import '../../widgets/sticker_gif_picker.dart';
 import '../calls/active_call_screen.dart';
 import 'chat_info_screen.dart';
+import 'scheduled_screen.dart';
+import 'voice_room_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.conversation});
@@ -156,6 +158,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 title: const Text('Copy'),
                 onTap: () => Navigator.pop(context, 'copy'),
               ),
+              if (message.body.isNotEmpty &&
+                  !message.deletedForEveryone)
+                ListTile(
+                  leading: const Icon(Icons.translate_rounded),
+                  title: const Text('Translate'),
+                  onTap: () => Navigator.pop(context, 'translate'),
+                ),
               if (message.mine &&
                   !message.deletedForEveryone &&
                   message.body.isNotEmpty)
@@ -197,6 +206,8 @@ class _ChatScreenState extends State<ChatScreen> {
         await _forward(message);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: message.body));
+      case 'translate':
+        await _translateMessage(message);
       case 'me':
         await chat.deleteForMe(message.id);
       case 'everyone':
@@ -209,6 +220,53 @@ class _ChatScreenState extends State<ChatScreen> {
         SnackBar(content: Text(chat.error!)),
       );
     }
+  }
+
+  Future<void> _translateMessage(ChatMessage message) async {
+    final api = context.read<ChatController>().api;
+    try {
+      final res = await api.translateText(message.body);
+      // On-device stub: apply a tiny local dictionary over the pass-through.
+      final translated = _onDeviceTranslate(
+        res['translated_text'] as String? ?? message.body,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Translation'),
+          content: Text(translated),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  String _onDeviceTranslate(String text) {
+    // Product-lite dictionary; replace with ML Kit / package later.
+    const map = {
+      'hola': 'hello',
+      'gracias': 'thank you',
+      'oui': 'yes',
+      'non': 'no',
+      'bonjour': 'hello',
+    };
+    var out = text;
+    for (final e in map.entries) {
+      out = out.replaceAllMapped(
+        RegExp('\\b${e.key}\\b', caseSensitive: false),
+        (_) => e.value,
+      );
+    }
+    return out;
   }
 
   Future<void> _forward(ChatMessage message) async {
@@ -587,23 +645,107 @@ class _ChatScreenState extends State<ChatScreen> {
                                 SnackBar(content: Text(chat.error!)),
                               );
                             }
+                          case 'group_call':
+                            try {
+                              final call = await chat.api.startGroupCall(
+                                conversationId: widget.conversation.id,
+                                kind: 'voice',
+                              );
+                              if (!context.mounted) return;
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Group call ${call['id'] ?? ''} ringing',
+                                  ),
+                                ),
+                              );
+                            } catch (e) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          case 'call_link':
+                            try {
+                              final link = await chat.api.createCallLink(
+                                conversationId: widget.conversation.id,
+                              );
+                              final url = link['link_url'] as String? ?? '';
+                              await Clipboard.setData(ClipboardData(text: url));
+                              messenger.showSnackBar(
+                                SnackBar(content: Text('Link copied: $url')),
+                              );
+                            } catch (e) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          case 'voice_room':
+                            if (!context.mounted) return;
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => VoiceRoomScreen(
+                                  conversationId: widget.conversation.id,
+                                ),
+                              ),
+                            );
+                          case 'scheduled':
+                            if (!context.mounted) return;
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => ScheduledScreen(
+                                  conversationId: widget.conversation.id,
+                                ),
+                              ),
+                            );
                           case 'poll':
                             await _createPoll();
                         }
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'voice', child: Text('Voice call')),
-                        PopupMenuItem(value: 'video', child: Text('Video call')),
-                        PopupMenuItem(value: 'poll', child: Text('Create poll')),
-                        PopupMenuItem(value: 'mute', child: Text('Mute 8h')),
-                        PopupMenuItem(value: 'unmute', child: Text('Unmute')),
-                        PopupMenuItem(value: 'pin', child: Text('Pin')),
-                        PopupMenuItem(value: 'unpin', child: Text('Unpin')),
-                        PopupMenuItem(
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'voice',
+                          child: Text('Voice call'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'video',
+                          child: Text('Video call'),
+                        ),
+                        if (widget.conversation.isGroup)
+                          const PopupMenuItem(
+                            value: 'group_call',
+                            child: Text('Group call'),
+                          ),
+                        const PopupMenuItem(
+                          value: 'call_link',
+                          child: Text('Create call link'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'voice_room',
+                          child: Text('Voice room'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'scheduled',
+                          child: Text('Scheduled'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'poll',
+                          child: Text('Create poll'),
+                        ),
+                        const PopupMenuItem(value: 'mute', child: Text('Mute 8h')),
+                        const PopupMenuItem(
+                          value: 'unmute',
+                          child: Text('Unmute'),
+                        ),
+                        const PopupMenuItem(value: 'pin', child: Text('Pin')),
+                        const PopupMenuItem(
+                          value: 'unpin',
+                          child: Text('Unpin'),
+                        ),
+                        const PopupMenuItem(
                           value: 'archive',
                           child: Text('Archive'),
                         ),
-                        PopupMenuItem(
+                        const PopupMenuItem(
                           value: 'clear',
                           child: Text('Clear chat'),
                         ),

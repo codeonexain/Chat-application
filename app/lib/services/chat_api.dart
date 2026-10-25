@@ -588,7 +588,235 @@ class ChatApi {
     return (res['posts'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
   }
 
-  Future<Map<String, dynamic>> createChannelPost(String id, String body) async {
-    return _api.post('/v1/channels/$id/posts', {'body': body});
+  Future<Map<String, dynamic>> createChannelPost(
+    String id,
+    String body, {
+    String? mediaId,
+  }) async {
+    return _api.post('/v1/channels/$id/posts', {
+      'body': body,
+      if (mediaId != null) 'media_id': mediaId,
+    });
+  }
+
+  Future<Map<String, int>> reactChannelPost(String postId, String emoji) async {
+    final res = await _api.post('/v1/channels/posts/$postId/reactions', {
+      'emoji': emoji,
+    });
+    final raw = res['reactions'] as Map<String, dynamic>? ?? {};
+    return raw.map((k, v) => MapEntry(k, (v as num).toInt()));
+  }
+
+  Future<void> postStatusRich(
+    String body, {
+    String? mediaId,
+    String musicTitle = '',
+    String? mentionedConversationId,
+  }) async {
+    await _api.post('/v1/status', {
+      'body': body,
+      if (mediaId != null) 'media_id': mediaId,
+      if (musicTitle.isNotEmpty) 'music_title': musicTitle,
+      if (mentionedConversationId != null)
+        'mentioned_conversation_id': mentionedConversationId,
+    });
+  }
+
+  // --- High-impact ---
+
+  Future<List<Map<String, dynamic>>> listChatLists() async {
+    final res = await _api.get('/v1/lists');
+    return (res['lists'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createChatList(
+    String name,
+    List<String> conversationIds,
+  ) async {
+    return _api.post('/v1/lists', {
+      'name': name,
+      'conversation_ids': conversationIds,
+    });
+  }
+
+  Future<List<String>> listChatListMembers(String listId) async {
+    final res = await _api.get('/v1/lists/$listId');
+    return (res['conversation_ids'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toList();
+  }
+
+  Future<void> deleteChatList(String listId) async {
+    await _api.delete('/v1/lists/$listId');
+  }
+
+  Future<List<Map<String, dynamic>>> listScheduledMessages() async {
+    final res = await _api.get('/v1/scheduled/messages');
+    return (res['scheduled'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> scheduleMessage({
+    required String conversationId,
+    required String body,
+    required DateTime runAt,
+  }) async {
+    return _api.post('/v1/scheduled/messages', {
+      'conversation_id': conversationId,
+      'body': body,
+      'run_at': runAt.toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> cancelScheduledMessage(String id) async {
+    await _api.delete('/v1/scheduled/messages/$id');
+  }
+
+  Future<List<Map<String, dynamic>>> listScheduledCalls() async {
+    final res = await _api.get('/v1/scheduled/calls');
+    return (res['scheduled'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> scheduleCall({
+    required String conversationId,
+    required DateTime runAt,
+    String kind = 'voice',
+  }) async {
+    return _api.post('/v1/scheduled/calls', {
+      'conversation_id': conversationId,
+      'kind': kind,
+      'run_at': runAt.toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> cancelScheduledCall(String id) async {
+    await _api.delete('/v1/scheduled/calls/$id');
+  }
+
+  Future<List<Map<String, dynamic>>> listCommunityEvents(String communityId) async {
+    final res = await _api.get('/v1/communities/$communityId/events');
+    return (res['events'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createCommunityEvent({
+    required String communityId,
+    required String title,
+    required DateTime startsAt,
+    String description = '',
+    DateTime? endsAt,
+  }) async {
+    return _api.post('/v1/communities/$communityId/events', {
+      'title': title,
+      'description': description,
+      'starts_at': startsAt.toUtc().toIso8601String(),
+      if (endsAt != null) 'ends_at': endsAt.toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> rsvpCommunityEvent(
+    String communityId,
+    String eventId,
+    String response,
+  ) async {
+    await _api.post('/v1/communities/$communityId/events/$eventId/rsvp', {
+      'response': response,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listAnnouncements(String communityId) async {
+    final res = await _api.get('/v1/communities/$communityId/announcements');
+    return (res['announcements'] as List<dynamic>? ?? [])
+        .cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createAnnouncement(
+    String communityId,
+    String body,
+  ) async {
+    return _api.post('/v1/communities/$communityId/announcements', {
+      'body': body,
+    });
+  }
+
+  Future<Map<String, dynamic>> startVoiceRoom(
+    String conversationId, {
+    String title = 'Voice chat',
+  }) async {
+    return _api.post('/v1/voice-rooms', {
+      'conversation_id': conversationId,
+      'title': title,
+    });
+  }
+
+  Future<Map<String, dynamic>?> voiceRoomForConversation(
+    String conversationId,
+  ) async {
+    try {
+      return await _api.get(
+        '/v1/voice-rooms/by-conversation/$conversationId',
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> joinVoiceRoom(String roomId) async {
+    return _api.post('/v1/voice-rooms/$roomId/join', {});
+  }
+
+  Future<void> leaveVoiceRoom(String roomId) async {
+    await _api.post('/v1/voice-rooms/$roomId/leave', {});
+  }
+
+  Future<void> closeVoiceRoom(String roomId) async {
+    await _api.post('/v1/voice-rooms/$roomId/close', {});
+  }
+
+  Future<Map<String, dynamic>> startGroupCall({
+    required String conversationId,
+    required String kind,
+    String sdpOffer = 'relay-offer',
+  }) async {
+    return _api.post('/v1/calls/group', {
+      'conversation_id': conversationId,
+      'kind': kind,
+      'sdp_offer': sdpOffer,
+    });
+  }
+
+  Future<Map<String, dynamic>> createCallLink({
+    required String conversationId,
+    String kind = 'voice',
+  }) async {
+    return _api.post('/v1/calls/link', {
+      'conversation_id': conversationId,
+      'kind': kind,
+    });
+  }
+
+  Future<Map<String, dynamic>> joinCallLink(String token) async {
+    return _api.post('/v1/calls/link/$token/join', {});
+  }
+
+  Future<Map<String, dynamic>> companionSync({int afterSeq = 0}) async {
+    return _api.get('/v1/sync/companion?after_seq=$afterSeq');
+  }
+
+  Future<int> clearConversationMedia(String conversationId) async {
+    final res =
+        await _api.post('/v1/conversations/$conversationId/clear-media', {});
+    return (res['hidden'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<Map<String, dynamic>> translateText(
+    String text, {
+    String targetLanguage = 'en',
+  }) async {
+    return _api.post('/v1/translate', {
+      'text': text,
+      'target_language': targetLanguage,
+    });
   }
 }

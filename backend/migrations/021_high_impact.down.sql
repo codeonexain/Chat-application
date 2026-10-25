@@ -1,0 +1,18 @@
+DROP TABLE IF EXISTS device_sync_cursors;
+ALTER TABLE status_posts DROP COLUMN IF EXISTS music_title;
+ALTER TABLE status_posts DROP COLUMN IF EXISTS mentioned_conversation_id;
+DROP TABLE IF EXISTS channel_post_reactions;
+ALTER TABLE channel_posts DROP COLUMN IF EXISTS media_id;
+DROP TABLE IF EXISTS call_participants;
+DROP INDEX IF EXISTS call_sessions_link_token_uidx;
+ALTER TABLE call_sessions DROP COLUMN IF EXISTS is_group;
+ALTER TABLE call_sessions DROP COLUMN IF EXISTS link_token;
+DROP TABLE IF EXISTS voice_room_participants;
+DROP TABLE IF EXISTS voice_rooms;
+DROP TABLE IF EXISTS community_announcements;
+DROP TABLE IF EXISTS community_event_rsvps;
+DROP TABLE IF EXISTS community_events;
+DROP TABLE IF EXISTS scheduled_calls;
+DROP TABLE IF EXISTS scheduled_messages;
+DROP TABLE IF EXISTS chat_list_members;
+DROP TABLE IF EXISTS chat_lists;

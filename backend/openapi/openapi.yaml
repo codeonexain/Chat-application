@@ -1,11 +1,14 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
     push, settings/auth (email OTP + password; no phone), communities, channels,
     stickers/GIFs, device link codes, Signal E2EE, account export.
+    High-impact: chat lists, scheduled messages/calls, community events/announcements,
+    voice rooms, group/call links, channel reactions, companion sync, translate stub,
+    per-chat media clear. Identity (phone/usernames) intentionally omitted.
     Rate-limit headers, WS soft limits, load-shed on drain.
 servers:
   - url: http://localhost:8080
@@ -1414,6 +1417,285 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "200": { description: Voted }
+  /v1/lists:
+    get:
+      tags: [chat]
+      summary: List chat filter lists
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Lists }
+    post:
+      tags: [chat]
+      summary: Create a chat list
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Created }
+  /v1/lists/{id}:
+    get:
+      tags: [chat]
+      summary: Conversation IDs in a list
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Members }
+    delete:
+      tags: [chat]
+      summary: Delete a chat list
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Deleted }
+  /v1/scheduled/messages:
+    get:
+      tags: [chat]
+      summary: Pending scheduled messages
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Scheduled messages }
+    post:
+      tags: [chat]
+      summary: Schedule a message
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Created }
+  /v1/scheduled/messages/{id}:
+    delete:
+      tags: [chat]
+      summary: Cancel scheduled message
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Cancelled }
+  /v1/scheduled/calls:
+    get:
+      tags: [chat]
+      summary: Pending scheduled calls
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Scheduled calls }
+    post:
+      tags: [chat]
+      summary: Schedule a call reminder
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Created }
+  /v1/scheduled/calls/{id}:
+    delete:
+      tags: [chat]
+      summary: Cancel scheduled call
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Cancelled }
+  /v1/scheduled/flush:
+    post:
+      tags: [chat]
+      summary: Flush due scheduled messages (ops / tests)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Sent count }
+  /v1/communities/{id}/events:
+    get:
+      tags: [chat]
+      summary: Community events
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Events }
+    post:
+      tags: [chat]
+      summary: Create community event
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Created }
+  /v1/communities/{id}/events/{eventId}/rsvp:
+    post:
+      tags: [chat]
+      summary: RSVP to community event
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: eventId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Updated }
+  /v1/communities/{id}/announcements:
+    get:
+      tags: [chat]
+      summary: Community announcements
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Announcements }
+    post:
+      tags: [chat]
+      summary: Post community announcement
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Created }
+  /v1/voice-rooms:
+    post:
+      tags: [chat]
+      summary: Start a voice room in a conversation
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Room }
+  /v1/voice-rooms/by-conversation/{conversationId}:
+    get:
+      tags: [chat]
+      summary: Active voice room for conversation
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: conversationId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Room }
+        "404": { description: None open }
+  /v1/voice-rooms/{id}/join:
+    post:
+      tags: [chat]
+      summary: Join voice room
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Room }
+  /v1/voice-rooms/{id}/leave:
+    post:
+      tags: [chat]
+      summary: Leave voice room
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Left }
+  /v1/voice-rooms/{id}/close:
+    post:
+      tags: [chat]
+      summary: Close voice room
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Closed }
+  /v1/calls/group:
+    post:
+      tags: [chat]
+      summary: Start a group call
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Call }
+  /v1/calls/link:
+    post:
+      tags: [chat]
+      summary: Create a call link
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Link }
+  /v1/calls/link/{token}/join:
+    post:
+      tags: [chat]
+      summary: Join call by link token
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Call session }
+  /v1/channels/posts/{postId}/reactions:
+    post:
+      tags: [chat]
+      summary: React to a channel post
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: postId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Reaction counts }
+  /v1/sync/companion:
+    get:
+      tags: [chat]
+      summary: Companion device sync cursor + conversations
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: after_seq
+          schema: { type: integer, format: int64 }
+      responses:
+        "200": { description: Sync payload }
+  /v1/conversations/{id}/clear-media:
+    post:
+      tags: [chat]
+      summary: Hide media messages in a conversation for the caller
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Hidden count }
+  /v1/translate:
+    post:
+      tags: [chat]
+      summary: Translate stub (on-device client applies real engine)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Pass-through payload }
   /v1/reports:
     post:
       tags: [account]

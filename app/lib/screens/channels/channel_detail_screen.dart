@@ -145,6 +145,7 @@ class _ChannelDetailScreenState extends State<ChannelDetailScreen> {
                         itemBuilder: (context, i) {
                           final p = _posts[i];
                           final created = DateTime.tryParse(p['created_at'] as String? ?? '');
+                          final postId = p['id'] as String? ?? '';
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text(p['body'] as String? ?? ''),
@@ -153,6 +154,32 @@ class _ChannelDetailScreenState extends State<ChannelDetailScreen> {
                                   ? ''
                                   : DateFormat.MMMd().add_jm().format(created.toLocal()),
                               style: const TextStyle(color: AppColors.mute),
+                            ),
+                            trailing: IconButton(
+                              tooltip: 'React',
+                              icon: const Icon(Icons.add_reaction_outlined),
+                              onPressed: postId.isEmpty
+                                  ? null
+                                  : () async {
+                                      try {
+                                        await context
+                                            .read<ChatApi>()
+                                            .reactChannelPost(postId, '👍');
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Reacted 👍'),
+                                          ),
+                                        );
+                                      } catch (e) {
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(content: Text('$e')),
+                                        );
+                                      }
+                                    },
                             ),
                           );
                         },

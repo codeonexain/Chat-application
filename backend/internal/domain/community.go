@@ -75,9 +75,11 @@ type Channel struct {
 }
 
 type ChannelPost struct {
-	ID        string    `json:"id"`
-	ChannelID string    `json:"channel_id"`
-	AuthorID  string    `json:"author_id"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string         `json:"id"`
+	ChannelID string         `json:"channel_id"`
+	AuthorID  string         `json:"author_id"`
+	Body      string         `json:"body"`
+	MediaID   *string        `json:"media_id,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+	Reactions map[string]int `json:"reactions,omitempty"`
 }

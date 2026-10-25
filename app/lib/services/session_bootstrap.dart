@@ -18,7 +18,17 @@ class SessionBootstrap {
     await Future.wait([
       _registerPush(deviceId),
       _installE2ee(userId, deviceId),
+      _companionSync(),
     ]);
+  }
+
+  Future<void> _companionSync() async {
+    try {
+      final out = await _api.companionSync();
+      debugPrint('companion sync cursor=${out['cursor']}');
+    } catch (e) {
+      debugPrint('companion sync skipped: $e');
+    }
   }
 
   Future<void> _registerPush(String deviceId) async {

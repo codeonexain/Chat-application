@@ -576,9 +576,10 @@ func NewStatusCallService(repo *repository.StatusCallRepo, chat *ChatService, hu
 	return &StatusCallService{repo: repo, chat: chat, hub: hub, bus: bus, iceServers: ice}
 }
 
-func (s *StatusCallService) PostStatus(ctx context.Context, userID, body string, mediaID *string) (domain.StatusPost, error) {
+func (s *StatusCallService) PostStatus(ctx context.Context, userID, body string, mediaID *string, musicTitle string, mentionedConv *string) (domain.StatusPost, error) {
 	p := domain.StatusPost{
 		ID: uuid.NewString(), UserID: userID, Body: strings.TrimSpace(body), MediaID: mediaID,
+		MusicTitle: strings.TrimSpace(musicTitle), MentionedConversationID: mentionedConv,
 		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 	}
 	if p.Body == "" && mediaID == nil {

@@ -17,6 +17,7 @@ import '../chat/starred_screen.dart';
 import '../profile/profile_screen.dart';
 import '../settings/settings_screen.dart';
 import 'archived_screen.dart';
+import 'lists_screen.dart';
 import 'search_screen.dart';
 
 enum _HomeFilter { all, unread, groups }
@@ -197,6 +198,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               Navigator.of(context).push(
                                 MaterialPageRoute(builder: (_) => const StarredScreen()),
                               );
+                            case 'lists':
+                              Navigator.of(context).push(
+                                MaterialPageRoute(builder: (_) => const ListsScreen()),
+                              );
                             case 'archived':
                               Navigator.of(context).push(
                                 MaterialPageRoute(builder: (_) => const ArchivedScreen()),
@@ -210,6 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemBuilder: (_) => const [
                           PopupMenuItem(value: 'new_group', child: Text('New group')),
                           PopupMenuItem(value: 'join', child: Text('Join group')),
+                          PopupMenuItem(value: 'lists', child: Text('Lists')),
                           PopupMenuItem(value: 'starred', child: Text('Starred messages')),
                           PopupMenuItem(value: 'archived', child: Text('Archived')),
                           PopupMenuItem(value: 'settings', child: Text('Settings')),

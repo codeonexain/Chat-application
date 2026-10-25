@@ -157,13 +157,15 @@ type LinkPreview struct {
 }
 
 type StatusPost struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	Body      string    `json:"body"`
-	MediaID   *string   `json:"media_id,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
-	ViewCount int64     `json:"view_count,omitempty"`
+	ID                       string    `json:"id"`
+	UserID                   string    `json:"user_id"`
+	Body                     string    `json:"body"`
+	MediaID                  *string   `json:"media_id,omitempty"`
+	MusicTitle               string    `json:"music_title,omitempty"`
+	MentionedConversationID  *string   `json:"mentioned_conversation_id,omitempty"`
+	CreatedAt                time.Time `json:"created_at"`
+	ExpiresAt                time.Time `json:"expires_at"`
+	ViewCount                int64     `json:"view_count,omitempty"`
 }
 
 type CallSession struct {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/relay/chat/internal/platform/apperr"
 	"github.com/relay/chat/internal/platform/logx"
+	"github.com/relay/chat/internal/repository"
 	"github.com/relay/chat/internal/service"
 )
 
@@ -44,7 +45,7 @@ func mapServiceErr(err error) *apperr.Error {
 		return apperr.Unauthorized("unauthorized")
 	case errors.Is(err, service.ErrForbidden):
 		return apperr.New(apperr.CodeForbidden, http.StatusForbidden, "forbidden")
-	case errors.Is(err, service.ErrNotFound):
+	case errors.Is(err, service.ErrNotFound), errors.Is(err, repository.ErrNotFound):
 		return apperr.NotFound("not found")
 	case errors.Is(err, service.ErrAccountDisabled):
 		return apperr.New(apperr.CodeForbidden, http.StatusForbidden, "account disabled")

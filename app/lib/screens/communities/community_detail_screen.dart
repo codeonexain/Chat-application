@@ -17,6 +17,8 @@ class CommunityDetailScreen extends StatefulWidget {
 
 class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
   Map<String, dynamic>? _detail;
+  List<Map<String, dynamic>> _events = [];
+  List<Map<String, dynamic>> _announcements = [];
   bool _loading = true;
 
   @override
@@ -27,12 +29,102 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
+    final api = context.read<ChatApi>();
     try {
-      _detail = await context.read<ChatApi>().getCommunity(widget.communityId);
+      _detail = await api.getCommunity(widget.communityId);
+      _events = await api.listCommunityEvents(widget.communityId);
+      _announcements = await api.listAnnouncements(widget.communityId);
     } catch (_) {
       _detail = null;
+      _events = [];
+      _announcements = [];
     }
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _createEvent() async {
+    final api = context.read<ChatApi>();
+    final messenger = ScaffoldMessenger.of(context);
+    final title = TextEditingController();
+    final desc = TextEditingController();
+    var starts = DateTime.now().add(const Duration(days: 1));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New event'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: title,
+              decoration: const InputDecoration(labelText: 'Title'),
+            ),
+            TextField(
+              controller: desc,
+              decoration: const InputDecoration(labelText: 'Description'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || title.text.trim().isEmpty) return;
+    try {
+      await api.createCommunityEvent(
+        communityId: widget.communityId,
+        title: title.text.trim(),
+        description: desc.text.trim(),
+        startsAt: starts.toUtc(),
+      );
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _announce() async {
+    final api = context.read<ChatApi>();
+    final messenger = ScaffoldMessenger.of(context);
+    final body = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Announcement'),
+        content: TextField(
+          controller: body,
+          maxLines: 4,
+          decoration: const InputDecoration(hintText: 'Message to community'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Post'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || body.text.trim().isEmpty) return;
+    try {
+      await api.createAnnouncement(widget.communityId, body.text.trim());
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   Future<void> _linkGroup() async {
@@ -102,6 +194,16 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                           ),
                         ),
                         IconButton(
+                          onPressed: _announce,
+                          icon: const Icon(Icons.campaign_outlined),
+                          tooltip: 'Announce',
+                        ),
+                        IconButton(
+                          onPressed: _createEvent,
+                          icon: const Icon(Icons.event_outlined),
+                          tooltip: 'Event',
+                        ),
+                        IconButton(
                           onPressed: _linkGroup,
                           icon: const Icon(Icons.link_rounded),
                           tooltip: 'Link group',
@@ -113,6 +215,48 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                         padding: const EdgeInsets.only(left: 8, bottom: 16),
                         child: Text(desc, style: TextStyle(color: AppColors.ink.withValues(alpha: 0.7))),
                       ),
+                    Text('Announcements', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    if (_announcements.isEmpty)
+                      const Text('No announcements yet.')
+                    else
+                      ..._announcements.map(
+                        (a) => ListTile(
+                          leading: const Icon(Icons.campaign_outlined),
+                          title: Text(a['body'] as String? ?? ''),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    Text('Events', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    if (_events.isEmpty)
+                      const Text('No events yet.')
+                    else
+                      ..._events.map(
+                        (e) => ListTile(
+                          leading: const Icon(Icons.event_outlined),
+                          title: Text(e['title'] as String? ?? ''),
+                          subtitle: Text(
+                            '${e['going_count'] ?? 0} going · ${e['maybe_count'] ?? 0} maybe',
+                          ),
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (r) async {
+                              await context.read<ChatApi>().rsvpCommunityEvent(
+                                    widget.communityId,
+                                    e['id'] as String,
+                                    r,
+                                  );
+                              await _load();
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'going', child: Text('Going')),
+                              PopupMenuItem(value: 'maybe', child: Text('Maybe')),
+                              PopupMenuItem(value: 'cant', child: Text("Can't")),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
                     Text('Groups', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),
                     if (groups.isEmpty)

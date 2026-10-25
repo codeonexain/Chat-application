@@ -167,6 +167,9 @@ func main() {
 	communitySvc := service.NewCommunityService(repository.NewCommunityRepo(db), chatSvc)
 	stickerSvc := service.NewStickerService(repository.NewStickerRepo(db))
 	channelSvc := service.NewChannelService(repository.NewChannelRepo(db), hub)
+	hiSvc := service.NewHighImpactService(
+		repository.NewHighImpactRepo(db), chatSvc, statusSvc, communitySvc, channelSvc, hub,
+	)
 
 	limiter := ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst)
 	openAPI := filepath.Join(findRepoRoot(), "openapi", "openapi.yaml")
@@ -189,10 +192,19 @@ func main() {
 		Communities: communitySvc,
 		Stickers:    stickerSvc,
 		Channels:    channelSvc,
+		HighImpact:  hiSvc,
 		Hub:         hub,
 		Presence:    presence,
 		Tickets:     tickets,
 	})
+
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for range t.C {
+			_, _ = hiSvc.FlushDueScheduled(context.Background())
+		}
+	}()
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,

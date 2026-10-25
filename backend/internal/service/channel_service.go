@@ -90,7 +90,7 @@ func (s *ChannelService) Unfollow(ctx context.Context, userID, channelID string)
 	return s.repo.Unfollow(ctx, channelID, userID)
 }
 
-func (s *ChannelService) Post(ctx context.Context, userID, channelID, body string) (domain.ChannelPost, error) {
+func (s *ChannelService) Post(ctx context.Context, userID, channelID, body string, mediaID *string) (domain.ChannelPost, error) {
 	c, err := s.repo.ByID(ctx, channelID)
 	if err != nil {
 		return domain.ChannelPost{}, ErrNotFound
@@ -99,12 +99,12 @@ func (s *ChannelService) Post(ctx context.Context, userID, channelID, body strin
 		return domain.ChannelPost{}, ErrForbidden
 	}
 	body = strings.TrimSpace(body)
-	if body == "" || utf8.RuneCountInString(body) > 4000 {
+	if (body == "" && mediaID == nil) || utf8.RuneCountInString(body) > 4000 {
 		return domain.ChannelPost{}, ErrValidation
 	}
 	p := domain.ChannelPost{
 		ID: uuid.NewString(), ChannelID: channelID, AuthorID: userID,
-		Body: body, CreatedAt: time.Now().UTC(),
+		Body: body, MediaID: mediaID, CreatedAt: time.Now().UTC(),
 	}
 	if err := s.repo.CreatePost(ctx, p); err != nil {
 		return domain.ChannelPost{}, err

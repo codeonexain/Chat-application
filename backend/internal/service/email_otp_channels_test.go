@@ -68,7 +68,7 @@ func TestChannelCreateFollowPost(t *testing.T) {
 	if err := svc.Follow(s.ctx, fan.User.ID, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	p, err := svc.Post(s.ctx, owner.User.ID, c.ID, "hello channel")
+	p, err := svc.Post(s.ctx, owner.User.ID, c.ID, "hello channel", nil)
 	if err != nil || p.Body != "hello channel" {
 		t.Fatalf("post: %v %#v", err, p)
 	}

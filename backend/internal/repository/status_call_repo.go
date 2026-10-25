@@ -15,15 +15,16 @@ func NewStatusCallRepo(db *pgxpool.Pool) *StatusCallRepo { return &StatusCallRep
 
 func (r *StatusCallRepo) CreateStatus(ctx context.Context, p domain.StatusPost) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO status_posts (id, user_id, body, media_id, created_at, expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6)
-	`, p.ID, p.UserID, p.Body, p.MediaID, p.CreatedAt, p.ExpiresAt)
+		INSERT INTO status_posts (id, user_id, body, media_id, music_title, mentioned_conversation_id, created_at, expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+	`, p.ID, p.UserID, p.Body, p.MediaID, p.MusicTitle, p.MentionedConversationID, p.CreatedAt, p.ExpiresAt)
 	return err
 }
 
 func (r *StatusCallRepo) ListActive(ctx context.Context, viewerID string) ([]domain.StatusPost, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT s.id, s.user_id, s.body, s.media_id, s.created_at, s.expires_at,
+		SELECT s.id, s.user_id, s.body, s.media_id, COALESCE(s.music_title, ''), s.mentioned_conversation_id,
+			s.created_at, s.expires_at,
 			(SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.id)
 		FROM status_posts s
 		WHERE s.expires_at > NOW()
@@ -48,7 +49,8 @@ func (r *StatusCallRepo) ListActive(ctx context.Context, viewerID string) ([]dom
 	out := make([]domain.StatusPost, 0)
 	for rows.Next() {
 		var p domain.StatusPost
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Body, &p.MediaID, &p.CreatedAt, &p.ExpiresAt, &p.ViewCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Body, &p.MediaID, &p.MusicTitle, &p.MentionedConversationID,
+			&p.CreatedAt, &p.ExpiresAt, &p.ViewCount); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

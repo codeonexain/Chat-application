@@ -130,9 +130,9 @@ func (r *ChannelRepo) IsFollowing(ctx context.Context, channelID, userID string)
 
 func (r *ChannelRepo) CreatePost(ctx context.Context, p domain.ChannelPost) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO channel_posts (id, channel_id, author_id, body, created_at)
-		VALUES ($1,$2,$3,$4,$5)
-	`, p.ID, p.ChannelID, p.AuthorID, p.Body, p.CreatedAt)
+		INSERT INTO channel_posts (id, channel_id, author_id, body, media_id, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+	`, p.ID, p.ChannelID, p.AuthorID, p.Body, p.MediaID, p.CreatedAt)
 	return err
 }
 
@@ -141,7 +141,7 @@ func (r *ChannelRepo) ListPosts(ctx context.Context, channelID string, limit int
 		limit = 50
 	}
 	rows, err := r.db.Query(ctx, `
-		SELECT id, channel_id::text, author_id::text, body, created_at
+		SELECT id, channel_id::text, author_id::text, body, media_id, created_at
 		FROM channel_posts WHERE channel_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2
@@ -153,7 +153,7 @@ func (r *ChannelRepo) ListPosts(ctx context.Context, channelID string, limit int
 	out := make([]domain.ChannelPost, 0)
 	for rows.Next() {
 		var p domain.ChannelPost
-		if err := rows.Scan(&p.ID, &p.ChannelID, &p.AuthorID, &p.Body, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.ChannelID, &p.AuthorID, &p.Body, &p.MediaID, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "1.4.0"
+const APIVersion = "1.5.0"
 
 type Dependencies struct {
 	Config       config.Config
@@ -33,6 +33,7 @@ type Dependencies struct {
 	Communities  *service.CommunityService
 	Stickers     *service.StickerService
 	Channels     *service.ChannelService
+	HighImpact   *service.HighImpactService
 	Hub          *realtime.Hub
 	Presence     *realtime.PresenceStore
 	Tickets      *wsticket.Store
@@ -198,6 +199,36 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Delete("/channels/{id}/follow", handleChannelFollow(deps.Channels, false))
 					r.Get("/channels/{id}/posts", handleChannelPosts(deps.Channels))
 					r.Post("/channels/{id}/posts", handleChannelPostCreate(deps.Channels))
+				}
+				if deps.HighImpact != nil {
+					r.Get("/lists", handleLists(deps.HighImpact))
+					r.Post("/lists", handleListCreate(deps.HighImpact))
+					r.Get("/lists/{id}", handleListGet(deps.HighImpact))
+					r.Delete("/lists/{id}", handleListDelete(deps.HighImpact))
+					r.Get("/scheduled/messages", handleScheduledMessages(deps.HighImpact))
+					r.Post("/scheduled/messages", handleScheduleMessage(deps.HighImpact))
+					r.Delete("/scheduled/messages/{id}", handleCancelScheduledMessage(deps.HighImpact))
+					r.Get("/scheduled/calls", handleScheduledCalls(deps.HighImpact))
+					r.Post("/scheduled/calls", handleScheduleCall(deps.HighImpact))
+					r.Delete("/scheduled/calls/{id}", handleCancelScheduledCall(deps.HighImpact))
+					r.Post("/scheduled/flush", handleFlushScheduled(deps.HighImpact))
+					r.Get("/communities/{id}/events", handleEvents(deps.HighImpact))
+					r.Post("/communities/{id}/events", handleEventCreate(deps.HighImpact))
+					r.Post("/communities/{id}/events/{eventId}/rsvp", handleEventRSVP(deps.HighImpact))
+					r.Get("/communities/{id}/announcements", handleAnnouncements(deps.HighImpact))
+					r.Post("/communities/{id}/announcements", handleAnnounce(deps.HighImpact))
+					r.Post("/voice-rooms", handleVoiceRoomStart(deps.HighImpact))
+					r.Get("/voice-rooms/by-conversation/{conversationId}", handleVoiceRoomGet(deps.HighImpact))
+					r.Post("/voice-rooms/{id}/join", handleVoiceRoomJoin(deps.HighImpact))
+					r.Post("/voice-rooms/{id}/leave", handleVoiceRoomLeave(deps.HighImpact))
+					r.Post("/voice-rooms/{id}/close", handleVoiceRoomClose(deps.HighImpact))
+					r.Post("/calls/group", handleGroupCallStart(deps.HighImpact))
+					r.Post("/calls/link", handleCallLinkCreate(deps.HighImpact))
+					r.Post("/calls/link/{token}/join", handleCallLinkJoin(deps.HighImpact))
+					r.Post("/channels/posts/{postId}/reactions", handleChannelReact(deps.HighImpact))
+					r.Get("/sync/companion", handleCompanionSync(deps.HighImpact))
+					r.Post("/conversations/{id}/clear-media", handleClearMedia(deps.HighImpact))
+					r.Post("/translate", handleTranslate())
 				}
 			})
 		})

@@ -181,20 +181,34 @@ class AuthService {
         await _api.post('/v1/auth/logout');
       }
     } catch (_) {}
+    await _session.clear();
+    // Prefer remaining dual-account slot if any.
+    final slots = _session.listSlots();
+    if (slots.isNotEmpty && await _session.switchToSlot(0)) {
+      accessToken = _session.accessToken;
+      refreshToken = _session.refreshToken;
+      final userJson = _session.user;
+      final deviceJson = _session.device;
+      currentUser =
+          userJson == null ? null : AppUser.fromJson(userJson);
+      deviceId = deviceJson?['id'] as String?;
+      return;
+    }
     accessToken = null;
     refreshToken = null;
     deviceId = null;
     currentUser = null;
-    await _session.clear();
   }
 
   Future<void> logoutAll() async {
-    await _api.post('/v1/auth/logout-all');
+    try {
+      await _api.post('/v1/auth/logout-all');
+    } catch (_) {}
     accessToken = null;
     refreshToken = null;
     deviceId = null;
     currentUser = null;
-    await _session.clear();
+    await _session.clearAllSlots();
   }
 
   Future<void> changePassword({
@@ -285,6 +299,35 @@ class AuthService {
   Future<void> deleteAccount(String password) async {
     await _api.delete('/v1/account', body: {'password': password});
     await signOut();
+  }
+
+  List<Map<String, dynamic>> listAccountSlots() => _session.listSlots();
+
+  int activeAccountSlot() => _session.activeSlot;
+
+  Future<bool> switchAccountSlot(int index) async {
+    final ok = await _session.switchToSlot(index);
+    if (!ok) return false;
+    accessToken = _session.accessToken;
+    refreshToken = _session.refreshToken;
+    final userJson = _session.user;
+    final deviceJson = _session.device;
+    if (userJson == null || accessToken == null) return false;
+    currentUser = AppUser.fromJson(userJson);
+    deviceId = deviceJson?['id'] as String?;
+    try {
+      final profile = await _api.get('/v1/me/profile');
+      currentUser = currentUser!.copyWith(
+        name: profile['display_name'] as String? ?? currentUser!.name,
+        bio: profile['about'] as String? ?? currentUser!.bio,
+        avatarUrl: profile['avatar_url'] as String?,
+      );
+    } catch (_) {}
+    return true;
+  }
+
+  Future<bool> parkCurrentAndSignInAnother() async {
+    return _session.parkCurrentForSecondLogin();
   }
 
   Future<AppUser> _applySession(Map<String, dynamic> res) async {

@@ -169,13 +169,14 @@ func handleChannelPosts(svc *service.ChannelService) http.HandlerFunc {
 func handleChannelPostCreate(svc *service.ChannelService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Body string `json:"body"`
+			Body    string  `json:"body"`
+			MediaID *string `json:"media_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
 			return
 		}
-		p, err := svc.Post(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.Body)
+		p, err := svc.Post(r.Context(), UserID(r.Context()), chi.URLParam(r, "id"), req.Body, req.MediaID)
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
 			return

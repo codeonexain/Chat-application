@@ -21,6 +21,7 @@ class _StatusScreenState extends State<StatusScreen>
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   final _composer = TextEditingController();
+  final _music = TextEditingController();
 
   @override
   void initState() {
@@ -33,6 +34,7 @@ class _StatusScreenState extends State<StatusScreen>
   void dispose() {
     _tabs.dispose();
     _composer.dispose();
+    _music.dispose();
     super.dispose();
   }
 
@@ -51,8 +53,12 @@ class _StatusScreenState extends State<StatusScreen>
     final text = _composer.text.trim();
     if (text.isEmpty) return;
     final api = context.read<ChatApi>();
-    await api.postStatus(text);
+    await api.postStatusRich(
+      text,
+      musicTitle: _music.text.trim(),
+    );
     _composer.clear();
+    _music.clear();
     await _load();
   }
 
@@ -107,7 +113,7 @@ class _StatusScreenState extends State<StatusScreen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(
             children: [
               Expanded(
@@ -119,6 +125,17 @@ class _StatusScreenState extends State<StatusScreen>
               const SizedBox(width: 8),
               FilledButton(onPressed: _post, child: const Text('Post')),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: TextField(
+            controller: _music,
+            decoration: const InputDecoration(
+              hintText: 'Music title (optional)',
+              prefixIcon: Icon(Icons.music_note_outlined, size: 20),
+              isDense: true,
+            ),
           ),
         ),
         Expanded(
@@ -165,6 +182,17 @@ class _StatusScreenState extends State<StatusScreen>
                                 s['body'] as String? ?? '',
                                 style: Theme.of(context).textTheme.bodyLarge,
                               ),
+                              if ((s['music_title'] as String?)?.isNotEmpty ==
+                                  true) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  '♪ ${s['music_title']}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: AppColors.signal),
+                                ),
+                              ],
                               const SizedBox(height: 6),
                               Text(
                                 'views ${s['view_count'] ?? 0} · tap to view',

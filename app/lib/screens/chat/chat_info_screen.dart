@@ -171,6 +171,20 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         child: const Icon(Icons.timer_outlined),
                       ),
                     ),
+                    ListTile(
+                      leading: const Icon(Icons.photo_library_outlined),
+                      title: const Text('Clear media'),
+                      subtitle: const Text('Hide media in this chat on this device'),
+                      onTap: () async {
+                        final n = await context
+                            .read<ChatApi>()
+                            .clearConversationMedia(widget.conversation.id);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Cleared $n media items')),
+                        );
+                      },
+                    ),
                     SwitchListTile(
                       title: const Text('End-to-end encryption'),
                       subtitle: Text(

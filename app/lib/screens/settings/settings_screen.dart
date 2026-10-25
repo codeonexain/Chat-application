@@ -9,11 +9,13 @@ import '../auth/auth_screen.dart';
 import '../chat/starred_screen.dart';
 import 'about_screen.dart';
 import 'account_screen.dart';
+import 'accounts_screen.dart';
 import 'blocked_screen.dart';
 import 'data_screen.dart';
 import 'devices_screen.dart';
 import 'notifications_screen.dart';
 import 'privacy_screen.dart';
+import '../chat/scheduled_screen.dart';
 
 /// WhatsApp-shaped settings hub (email identity; no phone).
 class SettingsScreen extends StatelessWidget {
@@ -67,6 +69,12 @@ class SettingsScreen extends StatelessWidget {
                   const Divider(height: 1),
                   _nav(context, Icons.devices_outlined, 'Linked devices',
                       const DevicesScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.switch_account_outlined, 'Accounts',
+                      const AccountsScreen()),
+                  const Divider(height: 1),
+                  _nav(context, Icons.schedule_outlined, 'Scheduled',
+                      const ScheduledScreen()),
                   const Divider(height: 1),
                   _nav(context, Icons.block, 'Blocked contacts',
                       const BlockedScreen()),

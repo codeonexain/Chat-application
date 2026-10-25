@@ -396,14 +396,16 @@ func handleE2EEUserBundle(e2ee *service.E2EEService) http.HandlerFunc {
 func handleStatusPost(sc *service.StatusCallService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Body    string  `json:"body"`
-			MediaID *string `json:"media_id"`
+			Body                    string  `json:"body"`
+			MediaID                 *string `json:"media_id"`
+			MusicTitle              string  `json:"music_title"`
+			MentionedConversationID *string `json:"mentioned_conversation_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(service.ErrValidation))
 			return
 		}
-		p, err := sc.PostStatus(r.Context(), UserID(r.Context()), req.Body, req.MediaID)
+		p, err := sc.PostStatus(r.Context(), UserID(r.Context()), req.Body, req.MediaID, req.MusicTitle, req.MentionedConversationID)
 		if err != nil {
 			writeError(w, r, mustLogger(r), mapServiceErr(err))
 			return

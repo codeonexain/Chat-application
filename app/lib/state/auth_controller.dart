@@ -206,6 +206,54 @@ class AuthController extends ChangeNotifier {
 
   AuthService get service => _auth;
 
+  Future<List<Map<String, dynamic>>> listAccountSlots() async {
+    return _auth.listAccountSlots();
+  }
+
+  Future<int> activeAccountSlot() async => _auth.activeAccountSlot();
+
+  Future<bool> switchAccountSlot(int index) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      final ok = await _auth.switchAccountSlot(index);
+      if (!ok) {
+        error = 'Could not switch account';
+      }
+      busy = false;
+      notifyListeners();
+      return ok;
+    } catch (e) {
+      error = '$e';
+      busy = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> parkCurrentAndSignInAnother() async {
+    error = null;
+    final ok = await _auth.parkCurrentAndSignInAnother();
+    if (!ok) {
+      error = 'Two accounts already saved';
+      notifyListeners();
+      return false;
+    }
+    currentUserClearedForSecondLogin();
+    notifyListeners();
+    return true;
+  }
+
+  void currentUserClearedForSecondLogin() {
+    // AuthService still holds previous in-memory until AuthScreen signs in;
+    // clear so UI shows signed-out for the second login flow.
+    _auth.currentUser = null;
+    _auth.accessToken = null;
+    _auth.refreshToken = null;
+    _auth.deviceId = null;
+  }
+
   Future<bool> _run(Future<AppUser> Function() action) async {
     busy = true;
     error = null;
