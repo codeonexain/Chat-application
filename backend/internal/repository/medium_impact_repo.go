@@ -189,7 +189,7 @@ func (r *MediumImpactRepo) DeleteBroadcast(ctx context.Context, listID, userID s
 
 func (r *MediumImpactRepo) CreateConvEvent(ctx context.Context, e domain.ConversationEvent) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO conversation_events (id, conversation_id, creator_id, title, description, starts_at, ends_at, created_at)
+		INSERT INTO conversation_calendar_events (id, conversation_id, creator_id, title, description, starts_at, ends_at, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 	`, e.ID, e.ConversationID, e.CreatorID, e.Title, e.Description, e.StartsAt, e.EndsAt, e.CreatedAt)
 	return err
@@ -200,10 +200,10 @@ func (r *MediumImpactRepo) ListConvEvents(ctx context.Context, conversationID, u
 		SELECT e.id, e.conversation_id::text, e.creator_id::text, e.title, e.description,
 			e.starts_at, e.ends_at, e.created_at,
 			COALESCE(r.response, ''), COALESCE(r.plus_ones, 0),
-			(SELECT COUNT(*) FROM conversation_event_rsvps x WHERE x.event_id = e.id AND x.response = 'going'),
-			(SELECT COUNT(*) FROM conversation_event_rsvps x WHERE x.event_id = e.id AND x.response = 'maybe')
-		FROM conversation_events e
-		LEFT JOIN conversation_event_rsvps r ON r.event_id = e.id AND r.user_id = $2
+			(SELECT COUNT(*) FROM conversation_calendar_event_rsvps x WHERE x.event_id = e.id AND x.response = 'going'),
+			(SELECT COUNT(*) FROM conversation_calendar_event_rsvps x WHERE x.event_id = e.id AND x.response = 'maybe')
+		FROM conversation_calendar_events e
+		LEFT JOIN conversation_calendar_event_rsvps r ON r.event_id = e.id AND r.user_id = $2
 		WHERE e.conversation_id = $1
 		ORDER BY e.starts_at ASC
 	`, conversationID, userID)
@@ -225,7 +225,7 @@ func (r *MediumImpactRepo) ListConvEvents(ctx context.Context, conversationID, u
 
 func (r *MediumImpactRepo) RSVPConvEvent(ctx context.Context, eventID, userID, response string, plusOnes int) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO conversation_event_rsvps (event_id, user_id, response, plus_ones, updated_at)
+		INSERT INTO conversation_calendar_event_rsvps (event_id, user_id, response, plus_ones, updated_at)
 		VALUES ($1,$2,$3,$4,now())
 		ON CONFLICT (event_id, user_id) DO UPDATE SET response = EXCLUDED.response, plus_ones = EXCLUDED.plus_ones, updated_at = now()
 	`, eventID, userID, response, plusOnes)

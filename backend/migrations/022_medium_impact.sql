@@ -46,8 +46,9 @@ CREATE TABLE IF NOT EXISTS broadcast_list_members (
     PRIMARY KEY (list_id, peer_user_id)
 );
 
--- Group / direct conversation events (RSVP)
-CREATE TABLE IF NOT EXISTS conversation_events (
+-- Chat calendar / meetup events with RSVP.
+-- Named separately: conversation_events (003) is the seq/kind/payload sync log.
+CREATE TABLE IF NOT EXISTS conversation_calendar_events (
     id UUID PRIMARY KEY,
     conversation_id UUID NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
     creator_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -57,11 +58,11 @@ CREATE TABLE IF NOT EXISTS conversation_events (
     ends_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS conversation_events_conv_idx
-    ON conversation_events (conversation_id, starts_at);
+CREATE INDEX IF NOT EXISTS conversation_calendar_events_conv_idx
+    ON conversation_calendar_events (conversation_id, starts_at);
 
-CREATE TABLE IF NOT EXISTS conversation_event_rsvps (
-    event_id UUID NOT NULL REFERENCES conversation_events (id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS conversation_calendar_event_rsvps (
+    event_id UUID NOT NULL REFERENCES conversation_calendar_events (id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     response TEXT NOT NULL CHECK (response IN ('going', 'maybe', 'cant')),
     plus_ones INT NOT NULL DEFAULT 0 CHECK (plus_ones >= 0 AND plus_ones <= 10),
