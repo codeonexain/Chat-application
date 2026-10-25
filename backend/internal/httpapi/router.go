@@ -13,7 +13,7 @@ import (
 	"github.com/relay/chat/internal/service"
 )
 
-const APIVersion = "1.5.0"
+const APIVersion = "1.6.0"
 
 type Dependencies struct {
 	Config       config.Config
@@ -34,6 +34,7 @@ type Dependencies struct {
 	Stickers     *service.StickerService
 	Channels     *service.ChannelService
 	HighImpact   *service.HighImpactService
+	MediumImpact *service.MediumImpactService
 	Hub          *realtime.Hub
 	Presence     *realtime.PresenceStore
 	Tickets      *wsticket.Store
@@ -119,7 +120,13 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Post("/conversations/{id}/unread", handleMarkUnread(deps.Chat))
 					r.Post("/joins", handleInviteJoin(deps.Chat))
 					r.Post("/messages/{messageId}/vote", handleVotePoll(deps.Chat))
-					r.Patch("/messages/{messageId}", handleEditMessage(deps.Chat))
+					if deps.MediumImpact != nil {
+						r.Patch("/messages/{messageId}", handleEditWithHistory(deps.MediumImpact))
+						r.Get("/messages/{messageId}/info", handleMessageInfo(deps.MediumImpact))
+						r.Get("/messages/{messageId}/edits", handleEditHistory(deps.MediumImpact))
+					} else {
+						r.Patch("/messages/{messageId}", handleEditMessage(deps.Chat))
+					}
 					r.Delete("/messages/{messageId}", handleDeleteMessage(deps.Chat))
 					r.Post("/messages/{messageId}/delivered", handleDelivered(deps.Chat))
 					r.Post("/messages/{messageId}/reactions", handleReact(deps.Chat))
@@ -229,6 +236,29 @@ func NewRouter(deps Dependencies) http.Handler {
 					r.Get("/sync/companion", handleCompanionSync(deps.HighImpact))
 					r.Post("/conversations/{id}/clear-media", handleClearMedia(deps.HighImpact))
 					r.Post("/translate", handleTranslate())
+				}
+				if deps.MediumImpact != nil {
+					r.Get("/conversations/{id}/theme", handleThemeGet(deps.MediumImpact))
+					r.Put("/conversations/{id}/theme", handleThemeSet(deps.MediumImpact))
+					r.Post("/conversations/{id}/location", handleSendLocation(deps.MediumImpact))
+					r.Post("/conversations/{id}/contact", handleSendContact(deps.MediumImpact))
+					r.Post("/conversations/{id}/album", handleSendAlbum(deps.MediumImpact))
+					r.Get("/conversations/{id}/events", handleConvEvents(deps.MediumImpact))
+					r.Post("/conversations/{id}/events", handleConvEventCreate(deps.MediumImpact))
+					r.Post("/conversations/{id}/events/{eventId}/rsvp", handleConvEventRSVP(deps.MediumImpact))
+					r.Get("/conversations/{id}/storage", handleConversationStorage(deps.MediumImpact))
+					r.Post("/conversations/{id}/export", handleChatExport(deps.MediumImpact))
+					r.Get("/exports/{exportId}", handleChatExportGet(deps.MediumImpact))
+					r.Get("/broadcasts", handleBroadcasts(deps.MediumImpact))
+					r.Post("/broadcasts", handleBroadcastCreate(deps.MediumImpact))
+					r.Delete("/broadcasts/{id}", handleBroadcastDelete(deps.MediumImpact))
+					r.Post("/broadcasts/{id}/send", handleBroadcastSend(deps.MediumImpact))
+					r.Post("/calls/{id}/missed-note", handleMissedCallNote(deps.MediumImpact))
+					r.Get("/calls/{id}/missed-notes", handleMissedCallNotes(deps.MediumImpact))
+					r.Post("/calls/link/{token}/join-notify", handleCallLinkJoinNotify(deps.MediumImpact))
+					r.Get("/stickers/mine", handleUserStickers(deps.MediumImpact))
+					r.Post("/stickers/mine", handleUserStickerCreate(deps.MediumImpact))
+					r.Get("/stickers/suggest", handleStickerSuggest(deps.MediumImpact))
 				}
 			})
 		})

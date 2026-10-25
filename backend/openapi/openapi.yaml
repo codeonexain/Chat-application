@@ -1,14 +1,17 @@
 ﻿openapi: 3.0.3
 info:
   title: Relay API
-  version: 1.5.0
+  version: 1.6.0
   description: |
     Relay chat backend. Messaging, home/inbox, media, groups, polls, calls,
     push, settings/auth (email OTP + password; no phone), communities, channels,
     stickers/GIFs, device link codes, Signal E2EE, account export.
     High-impact: chat lists, scheduled messages/calls, community events/announcements,
     voice rooms, group/call links, channel reactions, companion sync, translate stub,
-    per-chat media clear. Identity (phone/usernames) intentionally omitted.
+    per-chat media clear.
+    Medium-impact: edit history + window, message info, themes, broadcast lists,
+    location/contact/album, chat events, storage stats, chat export, missed-call notes,
+    sticker suggest / custom stickers. Identity + Meta AI/Business intentionally omitted.
     Rate-limit headers, WS soft limits, load-shed on drain.
 servers:
   - url: http://localhost:8080

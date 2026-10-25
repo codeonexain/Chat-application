@@ -844,6 +844,8 @@ class ChatController extends ChangeNotifier {
     required String contentType,
     String caption = '',
     bool voice = false,
+    bool viewOnce = false,
+    String? messageType,
   }) async {
     final conversationId = activeConversationId;
     if (conversationId == null) return;
@@ -922,7 +924,8 @@ class ChatController extends ChangeNotifier {
         body: sendBody,
         myUserId: userId,
         mediaId: mediaId,
-        messageType: voice ? 'voice' : 'media',
+        messageType: messageType ?? (voice ? 'voice' : 'media'),
+        viewOnce: viewOnce,
         replyToId: replyTo?.id,
         envelopeB64: envelopeB64,
       );

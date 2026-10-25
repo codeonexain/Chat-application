@@ -165,6 +165,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   title: const Text('Translate'),
                   onTap: () => Navigator.pop(context, 'translate'),
                 ),
+              if (message.mine)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('Message info'),
+                  onTap: () => Navigator.pop(context, 'info'),
+                ),
               if (message.mine &&
                   !message.deletedForEveryone &&
                   message.body.isNotEmpty)
@@ -208,6 +214,8 @@ class _ChatScreenState extends State<ChatScreen> {
         await Clipboard.setData(ClipboardData(text: message.body));
       case 'translate':
         await _translateMessage(message);
+      case 'info':
+        await _showMessageInfo(message);
       case 'me':
         await chat.deleteForMe(message.id);
       case 'everyone':
@@ -219,6 +227,55 @@ class _ChatScreenState extends State<ChatScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(chat.error!)),
       );
+    }
+  }
+
+  Future<void> _showMessageInfo(ChatMessage message) async {
+    final api = context.read<ChatController>().api;
+    try {
+      final info = await api.messageInfo(message.id);
+      final recipients =
+          (info['recipients'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      final edits =
+          (info['edits'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text('Message info', style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              if (recipients.isEmpty)
+                const Text('No delivery details')
+              else
+                ...recipients.map(
+                  (r) => ListTile(
+                    dense: true,
+                    title: Text(r['name'] as String? ?? r['user_id'] as String? ?? ''),
+                    subtitle: Text('${r['state']}'),
+                  ),
+                ),
+              if (edits.isNotEmpty) ...[
+                const Divider(),
+                Text('Edit history', style: Theme.of(ctx).textTheme.titleMedium),
+                ...edits.map(
+                  (e) => ListTile(
+                    dense: true,
+                    title: Text(e['previous_body'] as String? ?? ''),
+                    subtitle: Text('${e['edited_at']}'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
@@ -330,6 +387,31 @@ class _ChatScreenState extends State<ChatScreen> {
               title: const Text('Sticker / GIF'),
               onTap: () => Navigator.pop(context, 'sticker'),
             ),
+            ListTile(
+              leading: const Icon(Icons.location_on_outlined),
+              title: const Text('Location'),
+              onTap: () => Navigator.pop(context, 'location'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.contact_page_outlined),
+              title: const Text('Contact card'),
+              onTap: () => Navigator.pop(context, 'contact'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined),
+              title: const Text('View-once photo'),
+              onTap: () => Navigator.pop(context, 'view_once'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Album (multi)'),
+              onTap: () => Navigator.pop(context, 'album'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined),
+              title: const Text('Scan document'),
+              onTap: () => Navigator.pop(context, 'scan'),
+            ),
           ],
         ),
       ),
@@ -337,6 +419,41 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted || choice == null) return;
     final auth = context.read<AuthController>();
     final chat = context.read<ChatController>();
+    final api = chat.api;
+    if (choice == 'location') {
+      try {
+        await api.sendLocation(
+          conversationId: widget.conversation.id,
+          myUserId: auth.user!.id,
+          lat: 24.8607,
+          lng: 67.0011,
+          label: 'Shared location',
+        );
+        await chat.refreshActive(auth.user!.id);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
+      return;
+    }
+    if (choice == 'contact') {
+      try {
+        await api.sendContactCard(
+          conversationId: widget.conversation.id,
+          myUserId: auth.user!.id,
+          name: auth.user!.name,
+          email: auth.user!.email,
+          userId: auth.user!.id,
+        );
+        await chat.refreshActive(auth.user!.id);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        }
+      }
+      return;
+    }
     if (choice == 'sticker') {
       final pick = await showStickerGifPicker(context);
       if (pick == null || !mounted) return;
@@ -360,13 +477,34 @@ class _ChatScreenState extends State<ChatScreen> {
       await _recordVoice(auth.user!.id);
       return;
     }
-    if (choice == 'image') {
-      final x = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (choice == 'album') {
+      final xs = await ImagePicker().pickMultiImage();
+      if (xs.isEmpty) return;
+      final ids = <String>[];
+      for (final x in xs.take(10)) {
+        final mid = await api.uploadLocalFile(File(x.path), 'image/jpeg');
+        ids.add(mid);
+      }
+      await api.sendAlbum(
+        conversationId: widget.conversation.id,
+        myUserId: auth.user!.id,
+        mediaIds: ids,
+        caption: 'Album',
+      );
+      await chat.refreshActive(auth.user!.id);
+      return;
+    }
+    if (choice == 'image' || choice == 'view_once' || choice == 'scan') {
+      final x = await ImagePicker().pickImage(
+        source: choice == 'scan' ? ImageSource.camera : ImageSource.gallery,
+      );
       if (x == null) return;
       await chat.sendFile(
         userId: auth.user!.id,
         file: File(x.path),
         contentType: 'image/jpeg',
+        viewOnce: choice == 'view_once',
+        messageType: choice == 'scan' ? 'document' : null,
       );
     } else {
       final res = await FilePicker.platform.pickFiles(

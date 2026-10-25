@@ -10,6 +10,7 @@ import '../../widgets/brand_mark.dart';
 import '../../widgets/conversation_tile.dart';
 import '../../widgets/empty_state.dart';
 import '../chat/chat_screen.dart';
+import '../chat/broadcasts_screen.dart';
 import '../chat/join_group_screen.dart';
 import '../chat/new_chat_screen.dart';
 import '../chat/new_group_screen.dart';
@@ -202,6 +203,12 @@ class _HomeScreenState extends State<HomeScreen> {
                               Navigator.of(context).push(
                                 MaterialPageRoute(builder: (_) => const ListsScreen()),
                               );
+                            case 'broadcasts':
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const BroadcastsScreen(),
+                                ),
+                              );
                             case 'archived':
                               Navigator.of(context).push(
                                 MaterialPageRoute(builder: (_) => const ArchivedScreen()),
@@ -216,6 +223,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           PopupMenuItem(value: 'new_group', child: Text('New group')),
                           PopupMenuItem(value: 'join', child: Text('Join group')),
                           PopupMenuItem(value: 'lists', child: Text('Lists')),
+                          PopupMenuItem(
+                            value: 'broadcasts',
+                            child: Text('Broadcast lists'),
+                          ),
                           PopupMenuItem(value: 'starred', child: Text('Starred messages')),
                           PopupMenuItem(value: 'archived', child: Text('Archived')),
                           PopupMenuItem(value: 'settings', child: Text('Settings')),

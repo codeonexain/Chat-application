@@ -90,6 +90,7 @@ class ChatMessage {
     this.reactions = const [],
     this.messageType = 'text',
     this.mediaId,
+    this.viewOnce = false,
     this.envelopeB64,
     this.localMediaPath,
     this.mediaContentType,
@@ -115,6 +116,7 @@ class ChatMessage {
   final List<MessageReaction> reactions;
   final String messageType;
   final String? mediaId;
+  final bool viewOnce;
   /// Opaque E2EE envelope (base64) when body is empty server-side.
   final String? envelopeB64;
   /// Decrypted media written to a local temp path (client-only).
@@ -167,6 +169,7 @@ class ChatMessage {
       reactions: reactions ?? this.reactions,
       messageType: messageType,
       mediaId: mediaId,
+      viewOnce: viewOnce,
       envelopeB64: envelopeB64 ?? this.envelopeB64,
       localMediaPath: localMediaPath ?? this.localMediaPath,
       mediaContentType: mediaContentType ?? this.mediaContentType,
@@ -214,6 +217,7 @@ class ChatMessage {
       reactions: rx,
       messageType: json['message_type'] as String? ?? 'text',
       mediaId: json['media_id'] as String?,
+      viewOnce: json['view_once'] as bool? ?? false,
       envelopeB64: envelopeB64,
       localMediaPath: null,
       mediaContentType: null,

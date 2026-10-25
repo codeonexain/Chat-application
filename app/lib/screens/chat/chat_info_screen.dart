@@ -185,6 +185,121 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         );
                       },
                     ),
+                    ListTile(
+                      leading: const Icon(Icons.sd_storage_outlined),
+                      title: const Text('Storage used'),
+                      onTap: () async {
+                        final st = await context
+                            .read<ChatApi>()
+                            .conversationStorage(widget.conversation.id);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '${st['message_count']} msgs · ${st['media_count']} media · ~${st['approx_bytes']} bytes',
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.wallpaper_outlined),
+                      title: const Text('Chat theme'),
+                      onTap: () async {
+                        final api = context.read<ChatApi>();
+                        final key = await showModalBottomSheet<String>(
+                          context: context,
+                          builder: (ctx) => SafeArea(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final k in ['default', 'dusk', 'paper', 'ocean'])
+                                  ListTile(
+                                    title: Text(k),
+                                    onTap: () => Navigator.pop(ctx, k),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                        if (key == null) return;
+                        await api.setTheme(
+                          widget.conversation.id,
+                          wallpaperKey: key,
+                        );
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Theme: $key')),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.ios_share_outlined),
+                      title: const Text('Export chat'),
+                      subtitle: const Text('Transfer lite (JSON export)'),
+                      onTap: () async {
+                        final exp = await context
+                            .read<ChatApi>()
+                            .exportChat(widget.conversation.id);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Export ${exp['id']} ready'),
+                          ),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.event_outlined),
+                      title: const Text('Chat events'),
+                      onTap: () async {
+                        final api = context.read<ChatApi>();
+                        final events =
+                            await api.listConvEvents(widget.conversation.id);
+                        if (!context.mounted) return;
+                        await showModalBottomSheet<void>(
+                          context: context,
+                          builder: (ctx) => SafeArea(
+                            child: ListView(
+                              shrinkWrap: true,
+                              children: [
+                                ListTile(
+                                  title: const Text('Create event'),
+                                  leading: const Icon(Icons.add),
+                                  onTap: () async {
+                                    Navigator.pop(ctx);
+                                    await api.createConvEvent(
+                                      conversationId: widget.conversation.id,
+                                      title: 'Meetup',
+                                      startsAt: DateTime.now()
+                                          .add(const Duration(days: 1)),
+                                    );
+                                  },
+                                ),
+                                ...events.map(
+                                  (e) => ListTile(
+                                    title: Text(e['title'] as String? ?? ''),
+                                    subtitle: Text(
+                                      '${e['going_count'] ?? 0} going',
+                                    ),
+                                    trailing: TextButton(
+                                      onPressed: () async {
+                                        await api.rsvpConvEvent(
+                                          widget.conversation.id,
+                                          e['id'] as String,
+                                          'going',
+                                        );
+                                      },
+                                      child: const Text('Going'),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     SwitchListTile(
                       title: const Text('End-to-end encryption'),
                       subtitle: Text(

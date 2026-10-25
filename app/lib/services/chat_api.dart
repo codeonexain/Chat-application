@@ -819,4 +819,187 @@ class ChatApi {
       'target_language': targetLanguage,
     });
   }
+
+  // --- Medium impact ---
+
+  Future<Map<String, dynamic>> messageInfo(String messageId) async {
+    return _api.get('/v1/messages/$messageId/info');
+  }
+
+  Future<List<Map<String, dynamic>>> messageEdits(String messageId) async {
+    final res = await _api.get('/v1/messages/$messageId/edits');
+    return (res['edits'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> getTheme(String conversationId) async {
+    return _api.get('/v1/conversations/$conversationId/theme');
+  }
+
+  Future<Map<String, dynamic>> setTheme(
+    String conversationId, {
+    String wallpaperKey = 'default',
+    String wallpaperUrl = '',
+    String bubbleTint = '',
+  }) async {
+    return _api.put('/v1/conversations/$conversationId/theme', {
+      'wallpaper_key': wallpaperKey,
+      'wallpaper_url': wallpaperUrl,
+      'bubble_tint': bubbleTint,
+    });
+  }
+
+  Future<ChatMessage> sendLocation({
+    required String conversationId,
+    required String myUserId,
+    required double lat,
+    required double lng,
+    String label = '',
+    int liveMinutes = 0,
+  }) async {
+    final res = await _api.post('/v1/conversations/$conversationId/location', {
+      'lat': lat,
+      'lng': lng,
+      'label': label,
+      'live_minutes': liveMinutes,
+      'client_message_id': _uuid.v4(),
+    });
+    return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<ChatMessage> sendContactCard({
+    required String conversationId,
+    required String myUserId,
+    required String name,
+    String email = '',
+    String phone = '',
+    String? userId,
+  }) async {
+    final res = await _api.post('/v1/conversations/$conversationId/contact', {
+      'contact': {
+        'name': name,
+        'email': email,
+        'phone': phone,
+        if (userId != null) 'user_id': userId,
+      },
+      'client_message_id': _uuid.v4(),
+    });
+    return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<ChatMessage> sendAlbum({
+    required String conversationId,
+    required String myUserId,
+    required List<String> mediaIds,
+    String caption = '',
+  }) async {
+    final res = await _api.post('/v1/conversations/$conversationId/album', {
+      'media_ids': mediaIds,
+      'caption': caption,
+      'client_message_id': _uuid.v4(),
+    });
+    return ChatMessage.fromJson(res, myUserId: myUserId);
+  }
+
+  Future<List<Map<String, dynamic>>> listConvEvents(String conversationId) async {
+    final res = await _api.get('/v1/conversations/$conversationId/events');
+    return (res['events'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createConvEvent({
+    required String conversationId,
+    required String title,
+    required DateTime startsAt,
+    String description = '',
+  }) async {
+    return _api.post('/v1/conversations/$conversationId/events', {
+      'title': title,
+      'description': description,
+      'starts_at': startsAt.toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> rsvpConvEvent(
+    String conversationId,
+    String eventId,
+    String response, {
+    int plusOnes = 0,
+  }) async {
+    await _api.post(
+      '/v1/conversations/$conversationId/events/$eventId/rsvp',
+      {'response': response, 'plus_ones': plusOnes},
+    );
+  }
+
+  Future<Map<String, dynamic>> conversationStorage(String conversationId) async {
+    return _api.get('/v1/conversations/$conversationId/storage');
+  }
+
+  Future<Map<String, dynamic>> exportChat(String conversationId) async {
+    return _api.post('/v1/conversations/$conversationId/export', {});
+  }
+
+  Future<List<Map<String, dynamic>>> listBroadcasts() async {
+    final res = await _api.get('/v1/broadcasts');
+    return (res['lists'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createBroadcast(
+    String name,
+    List<String> memberIds,
+  ) async {
+    return _api.post('/v1/broadcasts', {
+      'name': name,
+      'member_ids': memberIds,
+    });
+  }
+
+  Future<void> deleteBroadcast(String id) async {
+    await _api.delete('/v1/broadcasts/$id');
+  }
+
+  Future<int> sendBroadcast(String id, String body) async {
+    final res = await _api.post('/v1/broadcasts/$id/send', {'body': body});
+    return (res['sent'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<Map<String, dynamic>> leaveMissedCallNote({
+    required String callId,
+    required String kind,
+    String body = '',
+    String? mediaId,
+  }) async {
+    return _api.post('/v1/calls/$callId/missed-note', {
+      'kind': kind,
+      'body': body,
+      if (mediaId != null) 'media_id': mediaId,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> missedCallNotes(String callId) async {
+    final res = await _api.get('/v1/calls/$callId/missed-notes');
+    return (res['notes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<List<Map<String, dynamic>>> suggestStickers(String emoji) async {
+    final q = Uri.encodeQueryComponent(emoji);
+    final res = await _api.get('/v1/stickers/suggest?emoji=$q');
+    return (res['stickers'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<List<Map<String, dynamic>>> myStickers() async {
+    final res = await _api.get('/v1/stickers/mine');
+    return (res['stickers'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> createMySticker({
+    String emoji = '',
+    String imageUrl = '',
+    String? mediaId,
+  }) async {
+    return _api.post('/v1/stickers/mine', {
+      'emoji': emoji,
+      'image_url': imageUrl,
+      if (mediaId != null) 'media_id': mediaId,
+    });
+  }
 }

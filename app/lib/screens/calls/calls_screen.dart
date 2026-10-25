@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../services/chat_api.dart';
 import '../../state/auth_controller.dart';
 import '../../state/chat_controller.dart';
 import '../../widgets/empty_state.dart';
@@ -94,6 +95,29 @@ class _CallsScreenState extends State<CallsScreen> {
                                     ChatScreen(conversation: conv.first),
                               ),
                             );
+                          },
+                          onLongPress: () async {
+                            if (c.status != 'missed' && c.status != 'rejected') {
+                              return;
+                            }
+                            final api = context.read<ChatApi>();
+                            final messenger = ScaffoldMessenger.of(context);
+                            try {
+                              await api.leaveMissedCallNote(
+                                callId: c.id,
+                                kind: c.kind == 'video' ? 'video' : 'voice',
+                                body: 'Missed you — leave a note',
+                              );
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text('Missed-call note left'),
+                                ),
+                              );
+                            } catch (e) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
                           },
                         );
                       },
