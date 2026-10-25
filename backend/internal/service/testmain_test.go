@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,11 @@ type testStack struct {
 	hub     *realtime.Hub
 }
 
+var (
+	migrateOnce sync.Once
+	migrateErr  error
+)
+
 func newStack(t *testing.T) *testStack {
 	t.Helper()
 	_ = godotenv.Load()
@@ -37,7 +43,8 @@ func newStack(t *testing.T) *testStack {
 	if dsn == "" {
 		t.Skip("POSTGRES_DSN not set")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	// Per-test budget; do not share a short deadline with migrate.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 
 	pool, err := postgres.Connect(ctx, dsn)
@@ -53,8 +60,13 @@ func newStack(t *testing.T) *testStack {
 			break
 		}
 	}
-	if err := migrate.Up(ctx, pool, migDir); err != nil {
-		t.Fatalf("migrate: %v", err)
+	migrateOnce.Do(func() {
+		mctx, mcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer mcancel()
+		migrateErr = migrate.Up(mctx, pool, migDir)
+	})
+	if migrateErr != nil {
+		t.Fatalf("migrate: %v", migrateErr)
 	}
 
 	users := repository.NewUserRepo(pool)
@@ -67,6 +79,7 @@ func newStack(t *testing.T) *testStack {
 	chatRepo := repository.NewChatRepo(pool)
 	hub := realtime.NewHub()
 	go hub.Run()
+	t.Cleanup(hub.Stop)
 
 	auth := service.NewAuthService(users, devices, refresh, profiles, privacy, erasure, service.AuthConfig{
 		JWTSecret: "test-secret-at-least-32-characters-long", AccessTTL: 15 * time.Minute,

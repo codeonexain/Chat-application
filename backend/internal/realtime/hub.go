@@ -32,6 +32,8 @@ type Hub struct {
 	register        chan *Client
 	unregister      chan *Client
 	broadcast       chan targeted
+	stop            chan struct{}
+	stopOnce        sync.Once
 	rdb             *redis.Client
 	maxConnsPerUser int
 }
@@ -48,6 +50,7 @@ func NewHub() *Hub {
 		register:        make(chan *Client),
 		unregister:      make(chan *Client),
 		broadcast:       make(chan targeted, 256),
+		stop:            make(chan struct{}),
 		maxConnsPerUser: DefaultMaxConnsPerUser,
 	}
 }
@@ -78,6 +81,8 @@ func (h *Hub) CanAccept(userID string) bool {
 func (h *Hub) Run() {
 	for {
 		select {
+		case <-h.stop:
+			return
 		case c := <-h.register:
 			h.mu.Lock()
 			h.clients[c.ID] = c
@@ -115,6 +120,11 @@ func (h *Hub) Run() {
 			h.mu.RUnlock()
 		}
 	}
+}
+
+// Stop ends Run. Safe to call multiple times.
+func (h *Hub) Stop() {
+	h.stopOnce.Do(func() { close(h.stop) })
 }
 
 func (h *Hub) Register(c *Client)   { h.register <- c }
