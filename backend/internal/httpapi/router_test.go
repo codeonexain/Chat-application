@@ -90,10 +90,13 @@ func TestMetaAndOpenAPI(t *testing.T) {
 	if rr.Code != 200 {
 		t.Fatal(rr.Body.String())
 	}
-	var meta map[string]string
+	var meta map[string]any
 	_ = json.Unmarshal(rr.Body.Bytes(), &meta)
 	if meta["phase"] != "2" {
 		t.Fatalf("phase %q", meta["phase"])
+	}
+	if meta["version"] != httpapi.APIVersion {
+		t.Fatalf("version %v want %s", meta["version"], httpapi.APIVersion)
 	}
 
 	rr2 := httptest.NewRecorder()

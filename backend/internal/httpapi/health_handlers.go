@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/relay/chat/internal/platform/health"
+	"github.com/relay/chat/internal/realtime"
 )
 
 func handleLive(reg *health.Registry) http.HandlerFunc {
@@ -23,13 +24,13 @@ func handleReady(reg *health.Registry) http.HandlerFunc {
 	}
 }
 
-func handleMeta(version, env string, hub interface{ ConnCount() int }) http.HandlerFunc {
+func handleMeta(version, env string, hub *realtime.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		out := map[string]any{
 			"service": "relay-api",
 			"version": version,
 			"env":     env,
-			"phase":   "gap-complete",
+			"phase":   "2",
 		}
 		if hub != nil {
 			out["ws_connections"] = hub.ConnCount()
