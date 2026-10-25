@@ -1,0 +1,27 @@
+---
+description: Relay Flutter client conventions (Provider, ChatApi, UX)
+globs:
+  - app/**/*
+alwaysApply: false
+---
+
+# Relay Flutter rules
+
+## Architecture
+- State: Provider (`AuthController`, `ChatController`); HTTP via `ChatApi` + `ApiClient`
+- New endpoints: add methods on `ChatApi` first, then screens/widgets
+- Keep product-lite UX (dialogs, bottom sheets) — not full WA clones
+
+## Async / context
+- After `await`, check `mounted` (or capture `messenger` / `Navigator` / `api` before the gap)
+- Prefer `if (!mounted) return;` over ignoring `use_build_context_synchronously`
+
+## Chat UX patterns
+- Attach sheet + long-press menu for message actions
+- Chat info for privacy / theme / export gates
+- Restricted chat: gate export + translate (AI) on client; server flags in `conversation_privacy`
+- Theme presets: prefer `themePresets` / `applyThemePreset` over hard-coded key lists alone
+
+## Verify
+- `flutter analyze --no-fatal-infos` after substantive `app/` edits
+- Icons: use icons that exist in the stable Material set (avoid invented glyph names)

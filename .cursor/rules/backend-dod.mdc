@@ -1,5 +1,5 @@
 ---
-description: Relay backend definition of done, tests, security, self-review
+description: Relay backend DoD, migrations, tests, security
 globs:
   - backend/**/*
 alwaysApply: false
@@ -7,31 +7,35 @@ alwaysApply: false
 
 # Relay backend rules
 
-## Definition of done (every phase)
+## Definition of done
 - No stubs / dead endpoints for in-scope work
-- Migrations forward + down notes; tested from empty
-- Named tests for each listed edge case
-- Integration tests against real Postgres/Redis when the phase touches them
-- Security: authz on routes, validation, rate limits, no secrets/PII in logs
-- Observability: structured logs, metrics hooks, runbook notes in docs/phase-N.md
-- Docs updated (OpenAPI, ADR if decision changed)
-- Hostile self-review: list top bugs/abuse paths and the test covering each
+- Migration **up + down**; apply cleanly from empty DB (tests use `migrate.Up`)
+- Named tests for listed edge cases; real Postgres when the phase touches DB
+- Authz on routes, validation, rate limits; no secrets/PII in logs
+- OpenAPI + `docs/phase-*.md` + FEATURES row when shipping a slice
+- Hostile self-review: top abuse paths + covering tests
+
+## Migrations (hard lessons)
+- Before `CREATE TABLE`, **grep prior migrations** for the same name
+- `CREATE TABLE IF NOT EXISTS` is a no-op if the table already exists with a different schema — then indexes/columns fail
+- Reserved: `conversation_events` = seq/kind/payload sync log (003). Chat RSVP/calendar = `conversation_calendar_events`
+- Prefer additive `ALTER … ADD COLUMN IF NOT EXISTS` over renames of live tables
 
 ## Test quality
 - Prefer tests that can fail for real regressions
-- Do not mock the unit under test
-- Do not assert on source text
-- Do not “fix” tests by weakening assertions
+- Do not mock the unit under test; do not assert on source text
 - Never call real SMS/push/payment providers from tests
+- Service package tests need Postgres; if migrate fails, fix SQL first
 
 ## Security checklist
-- Validate all inputs at the boundary
-- Fail closed on missing auth
-- Timeouts on every external call
-- Idempotency for retried writes
-- Paginate all lists with a max page size
+- Validate at boundary; fail closed on missing auth
+- Timeouts on external calls; idempotency for retried writes
+- Paginate lists with a max page size
 
-## Stack decisions (locked)
-- Go backend (not Node)
-- Auth Phase 1 = email + password
+## Stack (locked)
+- Go + Chi + pgx; Redis/NATS/MinIO optional
+- Auth = email + password and/or email OTP (not phone)
 - E2EE server never stores/logs plaintext message bodies
+
+## Wiring pattern
+- New pack: `migrations/NNN_*.sql` → `domain` → `repository` → `service` → `httpapi` handlers → `router` + `cmd/api/main.go` deps → OpenAPI

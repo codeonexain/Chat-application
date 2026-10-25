@@ -1,0 +1,21 @@
+---
+description: Relay product scope, docs, and agent workflow
+alwaysApply: true
+---
+
+# Relay — project rules
+
+## Product identity
+- WhatsApp-shaped messenger; **email identity only** (no phone OTP, no @usernames as identity)
+- Out of scope unless He explicitly asks: Meta AI themes/bots, Business/payments, true phone-to-phone migrate
+- New features are **wired product slices**, not WA-grade UX clones
+
+## Current surface (keep docs in sync)
+- API version: bump `httpapi.APIVersion`, `openapi/openapi.yaml`, `docs/FEATURES.md`, root `README.md` together
+- Migrations live in `backend/migrations/`; inventory truth is `docs/FEATURES.md`
+- Phase notes: `docs/phase-*.md` — do **not** edit `docs/PLAN.md` unless He attaches it for a phase
+
+## Agent workflow
+- Commit / PR / push only when He asks
+- Prefer extending existing packages (`service`, `httpapi`, `ChatApi`) over new frameworks
+- When finishing a slice: `go build ./cmd/api`, relevant `go test`, Flutter `analyze` if `app/` changed
